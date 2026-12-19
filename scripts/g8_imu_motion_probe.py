@@ -136,6 +136,108 @@ def gravity_check(before, motion, after, gyro_report):
           'gyro_signed_alignment_with_down': round(signed_alignment, 3)}
 
 
+
+def cross(a, b):
+  return [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]]
+
+
+def quat_multiply(a, b):
+  av, bv = a[1:], b[1:]
+  c = cross(av, bv)
+  return [a[0]*b[0]-dot(av, bv), *[a[0]*bv[i]+b[0]*av[i]+c[i] for i in range(3)]]
+
+
+def integrate_attitude(rows, bias):
+  """Integrate body rates as successive rotations, not component-wise angles."""
+  q = [1., 0., 0., 0.]
+  valid, skipped = 0., 0
+  for first, second in zip(rows, rows[1:]):
+    dt = (second[0] - first[0]) / 1e9
+    if not 0 < dt <= .1:
+      skipped += 1
+      continue
+    rate = [(first[i+1] + second[i+1])*.5 - bias[i] for i in range(3)]
+    speed = norm(rate)
+    if speed:
+      half = .5 * speed * dt
+      dq = [math.cos(half), *[x * math.sin(half) / speed for x in rate]]
+      q = quat_multiply(q, dq)
+      qnorm = norm(q)
+      q = [x / qnorm for x in q]
+    valid += dt
+  return q, valid, skipped
+
+
+def p90(values):
+  values = sorted(values)
+  return values[min(len(values)-1, int(.9*len(values)))] if values else float('inf')
+
+
+def tilt_endpoint_check(baseline, motion, final, axis):
+  """Independent gravity endpoint check for roll/pitch; does not change path verdict."""
+  if axis not in (0, 1):
+    raise ValueError('gravity endpoint check only observes roll and pitch')
+  counts = {phase: {name: len(rows) for name, rows in records.items()}
+            for phase, records in (('before', baseline), ('motion', motion), ('after', final))}
+  if any(v < 50 for phase in counts.values() for v in phase.values()):
+    return {'status': 'insufficient_data', 'samples': counts}
+  first, last = median_vec(baseline['accelerometer']), median_vec(final['accelerometer'])
+  first_norm, last_norm = norm(first), norm(last)
+  if not all(8.5 <= v <= 11 for v in (first_norm, last_norm)):
+    return {'status': 'gravity_magnitude_outside_bench_range', 'samples': counts}
+  down, end = [-x/first_norm for x in first], [-x/last_norm for x in last]
+  initial_tilt = angle_between(down, [0, 0, 1])
+  bias = median_vec(baseline['gyroscope'])
+  gyro_still = [p90(norm([row[i+1]-bias[i] for i in range(3)]) for row in records['gyroscope'])
+                for records in (baseline, final)]
+  accel_still = [p90(norm([row[i+1]-center[i] for i in range(3)]) for row in records['accelerometer'])
+                 for records, center in ((baseline, first), (final, last))]
+  # Preserve the final hold as part of the time integral. A timestamp gap is a failure, not a zero-rate assumption.
+  rows = motion['gyroscope'] + final['gyroscope']
+  q, valid, skipped = integrate_attitude(rows, bias)
+  span = (rows[-1][0]-rows[0][0])/1e9
+  # q maps the current device frame into the initial one. Gravity in the final
+  # device frame is q^{-1} * initial_gravity * q.
+  qi = [q[0], *[-v for v in q[1:]]]
+  predicted = quat_multiply(quat_multiply(qi, [0., *down]), q)[1:]
+  mismatch = angle_between(predicted, end)
+  if q[0] < 0:
+    q = [-v for v in q]
+  qv = norm(q[1:])
+  rotation_deg = [math.degrees(2*math.atan2(qv, q[0]))*v/qv if qv else 0. for v in q[1:]]
+  unit = [float(i == axis) for i in range(3)]
+  projected_angle = math.degrees(math.atan2(-dot(unit, cross(down, end)),
+                                            dot(down, end)-down[axis]*end[axis]))
+  off_axis = norm([angle for i, angle in enumerate(rotation_deg) if i != axis])
+  axis_component_change = abs(end[axis]-down[axis])
+  if initial_tilt > 15:
+    status = 'not_in_expected_device_frame'
+  elif max(gyro_still) > .08 or max(accel_still) > .6:
+    status = 'unstable_stationary_endpoints'
+  elif skipped or span <= 0 or valid/span < .98:
+    status = 'incomplete_gyro_integration'
+  elif not (20 <= projected_angle <= 70 and 20 <= rotation_deg[axis] <= 70):
+    status = 'unexpected_tilt_direction_or_magnitude'
+  elif off_axis > 15 or axis_component_change > .15:
+    status = 'endpoint_rotation_not_axis_dominant'
+  elif mismatch > 8 or abs(projected_angle-rotation_deg[axis]) > 8:
+    status = 'gyro_gravity_endpoint_disagree'
+  else:
+    status = 'consistent_tilt_endpoint'
+  return {'status': status, 'samples': counts, 'expected_axis': AXES[axis],
+          'initial_device_z_tilt_deg': round(initial_tilt, 2),
+          'before_device_xyz_m_s2': first, 'after_device_xyz_m_s2': last,
+          'before_norm_m_s2': round(first_norm, 3), 'after_norm_m_s2': round(last_norm, 3),
+          'stationary_gyro_p90_rad_s': [round(v, 3) for v in gyro_still],
+          'stationary_accel_deviation_p90_m_s2': [round(v, 3) for v in accel_still],
+          'gyro_net_rotation_vector_deg': dict(zip(AXES, [round(v, 2) for v in rotation_deg])),
+          'gravity_projected_tilt_deg': round(projected_angle, 2),
+          'gyro_gravity_endpoint_error_deg': round(mismatch, 2),
+          'net_off_axis_rotation_deg': round(off_axis, 2),
+          'gravity_axis_component_change': round(axis_component_change, 3),
+          'gyro_integration_span_s': round(span, 3), 'gyro_skipped_intervals': skipped}
+
+
 def capture(sm, seconds):
   records = {'accelerometer': [], 'gyroscope': []}
   end = time.monotonic() + seconds
@@ -165,13 +267,12 @@ def main():
     print(f'\n{instruction}\nStart in normal landscape orientation, earpiece left. Rotate once by about 45 degrees; do not return until STOP.', flush=True)
     input('Press Enter when ready; keep still for two seconds. ')
     baseline = capture(sm, 2)
-    if key == 'yaw':
-      precheck = orientation_precheck(baseline['accelerometer'])
-      print('Orientation precheck:', json.dumps(precheck, indent=2), flush=True)
-      if precheck['status'] != 'upright':
-        print('STOP: no motion test performed. Verify the physical mounting orientation; do not change axes to force a pass.', flush=True)
-        results[key] = {'status': 'orientation_precheck_failed', 'orientation_precheck': precheck}
-        continue
+    precheck = orientation_precheck(baseline['accelerometer'])
+    print('Orientation precheck:', json.dumps(precheck, indent=2), flush=True)
+    if precheck['status'] != 'upright':
+      print('STOP: no motion test performed. Verify the physical mounting orientation; do not change axes to force a pass.', flush=True)
+      results[key] = {'status': 'orientation_precheck_failed', 'orientation_precheck': precheck}
+      continue
     print('MOVE NOW (then hold until STOP)', flush=True)
     motion = capture(sm, 6)
     print('HOLD in the rotated position for another two seconds.', flush=True)
@@ -180,6 +281,8 @@ def main():
     results[key] = analyze(baseline['gyroscope'], motion['gyroscope'], axis)
     if key == 'yaw':
       results[key]['gravity_cross_check'] = gravity_check(baseline['accelerometer'], motion['accelerometer'], final['accelerometer'], results[key])
+    else:
+      results[key]['gravity_endpoint_check'] = tilt_endpoint_check(baseline, motion, final, axis)
     print(json.dumps(results[key], indent=2))
   print('\nCombined results:')
   print(json.dumps(results, indent=2))

@@ -15,3 +15,9 @@ This is not a road-tested fix. Do not merge it or install it into a vehicle-conn
 3. `python -m unittest discover -s system/sensord/tests -p test_g8_imu_frame.py -v` covers the algebra and synthetic probe behavior; it does not substitute for real IMU validation.
 
 The existing `paramsd.py` estimates steer ratio using calibrated yaw from `livePose`, steering angle and speed. It can restore `LiveParametersV2`, and `controlsd.py` consumes the live ratio. Consequently, the frame bug is a plausible contributor to bad learned values but cannot prove why a specific previous value changed; inspect actual CarParams/liveParameters and logs. No learner or steering-ratio changes are included.
+
+### Physical bench follow-up
+
+On the corrected candidate, an upright yaw capture measured +46.33° on Z, 0.999 gyro/gravity alignment, 9.812 m/s² stationary magnitude and no skipped integration intervals. The pitch capture measured +44.17° on Y and passed the existing path test. Repeated roll captures had the expected positive X sign (latest +35.41°), but the latest absolute travel fraction was 0.532 with transient pitch excursions; the original path test correctly requests repeat/review.
+
+The additional tilt endpoint diagnostic checks roll/pitch separately using stationary accelerometer endpoints and sequential quaternion integration of the gyro (including the final hold). The starting orientation, endpoint stillness, timestamp coverage, magnitude, sign, off-axis net rotation and gravity agreement are all checked. This does not relax or override the existing path result. It is diagnostic-only; the candidate publisher and both localizers are unchanged. A gravity endpoint cannot independently observe rotation about gravity itself. Actual endpoint samples are still needed, and successful bench tests do not replace offline localizer replay or vehicle safety validation.
