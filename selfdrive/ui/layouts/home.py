@@ -3,6 +3,7 @@ import pyray as rl
 from collections.abc import Callable
 from enum import IntEnum
 from openpilot.common.params import Params
+from openpilot.selfdrive.ui.onroad.battery_status import BatteryWidget
 from openpilot.selfdrive.ui.widgets.offroad_alerts import UpdateAlert, OffroadAlert
 from openpilot.selfdrive.ui.widgets.exp_mode_button import ExperimentalModeButton
 from openpilot.selfdrive.ui.widgets.prime import PrimeWidget
@@ -31,6 +32,7 @@ class HomeLayout(Widget):
   def __init__(self):
     super().__init__()
     self.params = Params()
+    self._battery = BatteryWidget()
 
     self.update_alert = UpdateAlert()
     self.offroad_alert = OffroadAlert()
@@ -179,6 +181,17 @@ class HomeLayout(Widget):
     version_rect = rl.Rectangle(self.header_rect.x + self.header_rect.width - version_text_width, self.header_rect.y,
                                 version_text_width, self.header_rect.height)
     gui_label(version_rect, self._version_text, 48, rl.WHITE, alignment=rl.GuiTextAlignment.TEXT_ALIGN_RIGHT)
+
+    # Fit only between the notification buttons and the right-aligned version.
+    if self._battery.enabled and self.current_state == HomeLayoutState.HOME:
+      left = self.header_rect.x
+      if self.update_available:
+        left = max(left, self.update_notif_rect.x + self.update_notif_rect.width + SPACING)
+      if self.alert_count > 0:
+        left = max(left, self.alert_notif_rect.x + self.alert_notif_rect.width + SPACING)
+      version_width = measure_text_cached(gui_app.font(FontWeight.NORMAL), self._version_text, 48).x
+      right = self.header_rect.x + self.header_rect.width - version_width - SPACING
+      self._battery.render(rl.Rectangle(left, self.header_rect.y, max(0, right - left), self.header_rect.height))
 
   def _render_home_content(self):
     self._render_left_column()

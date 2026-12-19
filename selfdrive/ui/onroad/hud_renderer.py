@@ -1,6 +1,7 @@
 import pyray as rl
 from dataclasses import dataclass
 from openpilot.common.constants import CV
+from openpilot.selfdrive.ui.onroad.battery_status import BatteryWidget
 from openpilot.selfdrive.ui.onroad.exp_button import ExpButton
 from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus
 from openpilot.system.ui.lib.application import gui_app, FontWeight
@@ -71,6 +72,7 @@ class HudRenderer(Widget):
     self._font_medium: rl.Font = gui_app.font(FontWeight.MEDIUM)
 
     self._exp_button: ExpButton = ExpButton(UI_CONFIG.button_size, UI_CONFIG.wheel_icon_size)
+    self._battery = BatteryWidget()
 
   def _update_state(self) -> None:
     """Update HUD state based on car state and controls state."""
@@ -120,6 +122,17 @@ class HudRenderer(Widget):
     button_x = rect.x + rect.width - UI_CONFIG.border_size - UI_CONFIG.button_size
     button_y = rect.y + UI_CONFIG.border_size
     self._exp_button.render(rl.Rectangle(button_x, button_y, UI_CONFIG.button_size, UI_CONFIG.button_size))
+
+    # Leave the entire speed and experiment-button regions untouched, and
+    # suppress the optional display until selfdriveState is valid/alert-free.
+    if self._battery.enabled:
+      sm = ui_state.sm
+      if sm.recv_frame['selfdriveState'] >= ui_state.started_frame and sm['selfdriveState'].alertSize == 0:
+        speed_width = measure_text_cached(self._font_bold, str(round(self.speed)), FONT_SIZES.current_speed).x
+        unit_width = measure_text_cached(self._font_medium, tr('km/h') if ui_state.is_metric else tr('mph'), FONT_SIZES.speed_unit).x
+        left = rect.x + rect.width / 2 + max(speed_width, unit_width) / 2 + 24
+        right = button_x - 16
+        self._battery.render(rl.Rectangle(left, button_y, max(0, right - left), UI_CONFIG.button_size))
 
   def user_interacting(self) -> bool:
     return self._exp_button.is_pressed
