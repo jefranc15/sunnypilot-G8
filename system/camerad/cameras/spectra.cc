@@ -16,6 +16,7 @@
 #include "common/util.h"
 #include "common/swaglog.h"
 #include "system/camerad/cameras/ife.h"
+#include "system/camerad/cameras/g8_road_awb_bench.h"
 #include "system/camerad/cameras/nv12_info.h"
 #include "system/camerad/cameras/spectra.h"
 #include "system/camerad/cameras/bps_blobs.h"
@@ -3024,6 +3025,17 @@ bool SpectraCamera::handle_camera_event(const cam_req_mgr_message *event_data) {
        (g8_awb_is_wide &&
         (g8_awb_all || g8_awb_rear || getenv("G8_DYNAMIC_AWB_WIDE") != nullptr)));
 
+  // Isolated ROAD camera experiment. Unset by default; the production path
+  // and all other camera roles continue to use V4. The flag alone is not
+  // sufficient: require the existing road AWB and disable competing overrides.
+  const char *g8_v5_env = getenv("G8_ROAD_AWB_V5_BENCH");
+  const bool g8_awb_v5 = g8_v5_env && g8_v5_env[0] == '1' && g8_v5_env[1] == '\0' &&
+      g8_dynamic_awb && g8_awb_is_road &&
+      getenv("G8_DYNAMIC_AWB_ROAD") != nullptr &&
+      getenv("DISABLE_DRIVER") != nullptr && getenv("DISABLE_WIDE_ROAD") != nullptr &&
+      getenv("G8_DYNAMIC_CCM_ROAD") == nullptr && getenv("G8_IFE_WB_TEST") == nullptr;
+  static g8_awb_bench::Controller g8_v5_controller;
+
   if (g8_dynamic_awb) {
     struct G8AwbState {
       uint64_t last_ns = 0;
@@ -3143,86 +3155,106 @@ bool SpectraCamera::handle_camera_event(const cam_req_mgr_message *event_data) {
           g8s.ema_v_q8 = (3 * g8s.ema_v_q8 + (med_v << 8) + 2) / 4;
         }
 
-        constexpr int G8_AWB_B_COUNTS_PER_U = 5;
-        constexpr int G8_AWB_R_COUNTS_PER_V = 3;
-
-        auto g8_div_q8_round = [](int q8_times_counts) {
-          if (q8_times_counts >= 0) return (q8_times_counts + 128) / 256;
-          return -((-q8_times_counts + 128) / 256);
-        };
-
-        int est_delta_b = g8_div_q8_round(
-            (((g8_target_u << 8) - g8s.ema_u_q8) * G8_AWB_B_COUNTS_PER_U));
-        int est_delta_r = g8_div_q8_round(
-            (((g8_target_v << 8) - g8s.ema_v_q8) * G8_AWB_R_COUNTS_PER_V));
-
-        est_delta_b = std::clamp(est_delta_b, -12, 12);
-        est_delta_r = std::clamp(est_delta_r, -9, 9);
-
-        const uint32_t old_b = *g8_awb_gain_b;
-        const uint32_t old_r = *g8_awb_gain_r;
-        const uint32_t target_b = (uint32_t)std::clamp(
-            (g8_awb_key == 1 ? 0xD0 : (g8_awb_key == 2 ? 0xD8 : 0xCE)) + est_delta_b, 0xB8, 0xF0);
-        const uint32_t target_r = (uint32_t)std::clamp(
-            (g8_awb_key == 1 ? 0xD8 : (g8_awb_key == 2 ? 0xB4 : 0xB4)) + est_delta_r, 0xB0, 0x100);
-
-        auto g8_target_direction = [](uint32_t current, uint32_t target) {
-          if ((int)target >= (int)current + 2) return 1;
-          if ((int)target <= (int)current - 2) return -1;
-          return 0;
-        };
-
-        const int raw_dir_b = g8_target_direction(old_b, target_b);
-        const int raw_dir_r = g8_target_direction(old_r, target_r);
-
-        auto g8_awb_persist = [](int raw_dir, int &last_dir, int &count) {
-          if (raw_dir == 0) {
-            last_dir = 0;
-            count = 0;
-            return 0;
-          }
-          if (raw_dir != last_dir) {
-            last_dir = raw_dir;
-            count = 1;
-            return 0;
-          }
-          count++;
-          if (count >= 3) {
-            count = 0;
-            return raw_dir;
-          }
-          return 0;
-        };
-
-        const int step_b = g8_awb_persist(raw_dir_b, g8s.dir_b, g8s.persist_b);
-        const int step_r = g8_awb_persist(raw_dir_r, g8s.dir_r, g8s.persist_r);
-
-        if (g8_awb_is_driver && getenv("G8_IMX520_AWB_MAINLIKE") != nullptr) {
-          *g8_awb_gain_b = 0xCE;
-          *g8_awb_gain_r = 0xD8;
+        if (g8_awb_v5) {
+          const auto old_b = *g8_awb_gain_b;
+          const auto old_r = *g8_awb_gain_r;
+          const auto result = g8_v5_controller.update(
+              old_b, old_r, med_u, med_v, g8s.ema_u_q8, g8s.ema_v_q8, g8_neutral_count);
+          *g8_awb_gain_b = result.blue;
+          *g8_awb_gain_r = result.red;
+          fprintf(stderr, "G8_ROAD_AWB_V5_BENCH frame=%llu neutral=%u medU=%d medV=%d "
+                  "B=0x%X->0x%X R=0x%X->0x%X limitB=%d limitR=%d\n",
+                  (unsigned long long)frame_id_raw, g8_neutral_count, med_u, med_v,
+                  old_b, result.blue, old_r, result.red, result.blue_limited, result.red_limited);
+          fflush(stderr);
         } else {
-          *g8_awb_gain_b = (uint32_t)std::clamp((int)old_b + step_b, 0xB8, 0xF0);
-          *g8_awb_gain_r = (uint32_t)std::clamp((int)old_r + step_r, 0xB0, 0x100);
-        }
+          constexpr int G8_AWB_B_COUNTS_PER_U = 5;
+          constexpr int G8_AWB_R_COUNTS_PER_V = 3;
 
-        fprintf(stderr,
-                "G8_CAMERA_DYNAMIC_AWB_V4 stream=%s frame=%llu neutral=%u "
-                "medU=%d medV=%d emaUq8=%d emaVq8=%d targetU=%d targetV=%d "
-                "dB=%d dR=%d targetB=0x%X targetR=0x%X "
-                "rawB=%d pB=%d stepB=%d rawR=%d pR=%d stepR=%d "
-                "B=0x%X->0x%X R=0x%X->0x%X\n",
-                g8_awb_stream, (unsigned long long)frame_id_raw,
-                g8_neutral_count, med_u, med_v,
-                g8s.ema_u_q8, g8s.ema_v_q8, g8_target_u, g8_target_v,
-                est_delta_b, est_delta_r, target_b, target_r,
-                raw_dir_b, g8s.persist_b, step_b,
-                raw_dir_r, g8s.persist_r, step_r,
-                old_b, *g8_awb_gain_b, old_r, *g8_awb_gain_r);
-        fflush(stderr);
+          auto g8_div_q8_round = [](int q8_times_counts) {
+            if (q8_times_counts >= 0) return (q8_times_counts + 128) / 256;
+            return -((-q8_times_counts + 128) / 256);
+          };
+
+          int est_delta_b = g8_div_q8_round(
+              (((g8_target_u << 8) - g8s.ema_u_q8) * G8_AWB_B_COUNTS_PER_U));
+          int est_delta_r = g8_div_q8_round(
+              (((g8_target_v << 8) - g8s.ema_v_q8) * G8_AWB_R_COUNTS_PER_V));
+
+          est_delta_b = std::clamp(est_delta_b, -12, 12);
+          est_delta_r = std::clamp(est_delta_r, -9, 9);
+
+          const uint32_t old_b = *g8_awb_gain_b;
+          const uint32_t old_r = *g8_awb_gain_r;
+          const uint32_t target_b = (uint32_t)std::clamp(
+              (g8_awb_key == 1 ? 0xD0 : (g8_awb_key == 2 ? 0xD8 : 0xCE)) + est_delta_b, 0xB8, 0xF0);
+          const uint32_t target_r = (uint32_t)std::clamp(
+              (g8_awb_key == 1 ? 0xD8 : (g8_awb_key == 2 ? 0xB4 : 0xB4)) + est_delta_r, 0xB0, 0x100);
+
+          auto g8_target_direction = [](uint32_t current, uint32_t target) {
+            if ((int)target >= (int)current + 2) return 1;
+            if ((int)target <= (int)current - 2) return -1;
+            return 0;
+          };
+
+          const int raw_dir_b = g8_target_direction(old_b, target_b);
+          const int raw_dir_r = g8_target_direction(old_r, target_r);
+
+          auto g8_awb_persist = [](int raw_dir, int &last_dir, int &count) {
+            if (raw_dir == 0) {
+              last_dir = 0;
+              count = 0;
+              return 0;
+            }
+            if (raw_dir != last_dir) {
+              last_dir = raw_dir;
+              count = 1;
+              return 0;
+            }
+            count++;
+            if (count >= 3) {
+              count = 0;
+              return raw_dir;
+            }
+            return 0;
+          };
+
+          const int step_b = g8_awb_persist(raw_dir_b, g8s.dir_b, g8s.persist_b);
+          const int step_r = g8_awb_persist(raw_dir_r, g8s.dir_r, g8s.persist_r);
+
+          if (g8_awb_is_driver && getenv("G8_IMX520_AWB_MAINLIKE") != nullptr) {
+            *g8_awb_gain_b = 0xCE;
+            *g8_awb_gain_r = 0xD8;
+          } else {
+            *g8_awb_gain_b = (uint32_t)std::clamp((int)old_b + step_b, 0xB8, 0xF0);
+            *g8_awb_gain_r = (uint32_t)std::clamp((int)old_r + step_r, 0xB0, 0x100);
+          }
+
+          fprintf(stderr,
+                  "G8_CAMERA_DYNAMIC_AWB_V4 stream=%s frame=%llu neutral=%u "
+                  "medU=%d medV=%d emaUq8=%d emaVq8=%d targetU=%d targetV=%d "
+                  "dB=%d dR=%d targetB=0x%X targetR=0x%X "
+                  "rawB=%d pB=%d stepB=%d rawR=%d pR=%d stepR=%d "
+                  "B=0x%X->0x%X R=0x%X->0x%X\n",
+                  g8_awb_stream, (unsigned long long)frame_id_raw,
+                  g8_neutral_count, med_u, med_v,
+                  g8s.ema_u_q8, g8s.ema_v_q8, g8_target_u, g8_target_v,
+                  est_delta_b, est_delta_r, target_b, target_r,
+                  raw_dir_b, g8s.persist_b, step_b,
+                  raw_dir_r, g8s.persist_r, step_r,
+                  old_b, *g8_awb_gain_b, old_r, *g8_awb_gain_r);
+          fflush(stderr);
+        }
       } else {
         g8s.dir_b = g8s.dir_r = 0;
         g8s.persist_b = g8s.persist_r = 0;
         g8s.ema_valid = false;
+        if (g8_awb_v5) {
+          g8_v5_controller.reset();
+          fprintf(stderr, "G8_ROAD_AWB_V5_BENCH HOLD frame=%llu neutral=%u B=0x%X R=0x%X\n",
+                  (unsigned long long)frame_id_raw, g8_neutral_count,
+                  *g8_awb_gain_b, *g8_awb_gain_r);
+        }
         fprintf(stderr,
                 "G8_CAMERA_DYNAMIC_AWB_V4 HOLD stream=%s frame=%llu neutral=%u "
                 "B=0x%X R=0x%X\n",
