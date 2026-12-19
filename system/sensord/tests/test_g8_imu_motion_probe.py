@@ -1,5 +1,5 @@
 import unittest
-from openpilot.scripts.g8_imu_motion_probe import analyze, to_device
+from openpilot.scripts.g8_imu_motion_probe import analyze, gravity_check, to_device
 
 
 class TestG8MotionProbe(unittest.TestCase):
@@ -30,6 +30,18 @@ class TestG8MotionProbe(unittest.TestCase):
 
   def test_transform(self):
     self.assertEqual(to_device([-1, 0, 0]), [0, 0, 1])
+
+
+  def test_gravity_cross_check(self):
+    gravity = [(i*10_000_000, 0, 0, -9.81) for i in range(200)]
+    correct = analyze(self.baseline, self.motion(2, .8), 2)
+    self.assertEqual(gravity_check(gravity, gravity, gravity, correct)['status'], 'consistent_vertical_rotation')
+    wrong = analyze(self.baseline, self.motion(1, .8), 2)
+    self.assertEqual(gravity_check(gravity, gravity, gravity, wrong)['status'], 'stable_gravity_gyro_axis_disagrees')
+    moved = [(i*10_000_000, -9.81, 0, 0) for i in range(200)]
+    self.assertEqual(gravity_check(gravity, moved, moved, correct)['status'], 'gravity_changed_motion_not_pure_yaw')
+    nonupright = [(i*10_000_000, 0, -9.81, 0) for i in range(200)]
+    self.assertEqual(gravity_check(nonupright, nonupright, nonupright, wrong)['status'], 'vertical_rotation_but_device_not_upright')
 
 
 if __name__ == '__main__':

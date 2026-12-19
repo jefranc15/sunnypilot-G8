@@ -61,28 +61,88 @@ def analyze(baseline, motion, expected_axis):
           'expected_axis_travel_fraction': round(fraction, 3)}
 
 
+def norm(v):
+  return math.sqrt(sum(x*x for x in v))
+
+
+def dot(a, b):
+  return sum(x*y for x, y in zip(a, b))
+
+
+def median_vec(rows):
+  return [statistics.median(row[i+1] for row in rows) for i in range(3)]
+
+
+def angle_between(a, b):
+  mag = norm(a) * norm(b)
+  if mag == 0:
+    return None
+  return math.degrees(math.acos(max(-1.0, min(1.0, dot(a, b) / mag))))
+
+
+def gravity_check(before, motion, after, gyro_report):
+  """Cross-check a slow yaw turn using stationary gravity before and after."""
+  counts = {'before': len(before), 'motion': len(motion), 'after': len(after)}
+  if min(counts.values()) < 50 or 'signed_integrated_deg' not in gyro_report:
+    return {'status': 'insufficient_data', 'accelerometer_samples': counts}
+  first, last = median_vec(before), median_vec(after)
+  first_norm, last_norm = norm(first), norm(last)
+  stable_magnitude = all(8.5 <= val <= 11 for val in (first_norm, last_norm))
+  if not stable_magnitude:
+    return {'status': 'gravity_magnitude_outside_bench_range', 'before_xyz': first, 'after_xyz': last,
+            'before_norm': first_norm, 'after_norm': last_norm, 'accelerometer_samples': counts}
+  down = [-v / first_norm for v in first]
+  tilt = angle_between(first, last)
+  motion_tilts = sorted(angle_between(first, row[1:]) for row in motion if norm(row[1:]) > 2)
+  tilt_p90 = motion_tilts[min(len(motion_tilts)-1, int(.9*len(motion_tilts)))] if motion_tilts else 180.0
+  angle = [gyro_report['signed_integrated_deg'][axis] for axis in AXES]
+  magnitude = norm(angle)
+  vertical = dot(angle, down)
+  signed_alignment = vertical / magnitude if magnitude else 0.0
+  upright = angle_between(down, [0, 0, 1]) <= 15
+  if magnitude < 20:
+    status = 'insufficient_rotation'
+  elif tilt > 10 or tilt_p90 > 15:
+    status = 'gravity_changed_motion_not_pure_yaw'
+  elif abs(signed_alignment) < .7:
+    status = 'stable_gravity_gyro_axis_disagrees'
+  elif signed_alignment < 0:
+    status = 'vertical_rotation_opposite_sign'
+  elif not upright:
+    status = 'vertical_rotation_but_device_not_upright'
+  else:
+    status = 'consistent_vertical_rotation'
+  return {'status': status, 'accelerometer_samples': counts,
+          'before_device_xyz_m_s2': first, 'after_device_xyz_m_s2': last,
+          'before_norm_m_s2': round(first_norm, 3), 'after_norm_m_s2': round(last_norm, 3),
+          'down_unit_xyz': [round(x, 4) for x in down], 'initial_device_z_tilt_deg': round(angle_between(down, [0, 0, 1]), 2),
+          'gravity_direction_change_deg': round(tilt, 2), 'motion_gravity_tilt_p90_deg': round(tilt_p90, 2),
+          'gyro_signed_integral_deg': angle, 'gyro_projection_on_down_deg': round(vertical, 2),
+          'gyro_signed_alignment_with_down': round(signed_alignment, 3)}
+
+
 def capture(sm, seconds):
-  records = []
+  records = {'accelerometer': [], 'gyroscope': []}
   end = time.monotonic() + seconds
   while time.monotonic() < end:
     sm.update(100)
-    if not sm.updated['gyroscope'] or not sm.valid['gyroscope']:
-      continue
-    msg = sm['gyroscope']
-    if str(msg.source) != 'android' or msg.which() != 'gyroUncalibrated':
-      continue
-    v = list(msg.gyroUncalibrated.v)
-    if msg.timestamp > 0 and len(v) == 3 and all(math.isfinite(x) for x in v):
-      records.append((msg.timestamp, *to_device(v)))
+    for service, field in (('accelerometer', 'acceleration'), ('gyroscope', 'gyroUncalibrated')):
+      if not sm.updated[service] or not sm.valid[service]:
+        continue
+      msg = sm[service]
+      if str(msg.source) != 'android' or msg.which() != field:
+        continue
+      v = list(getattr(msg, field).v)
+      if msg.timestamp > 0 and len(v) == 3 and all(math.isfinite(x) for x in v):
+        records[service].append((msg.timestamp, *to_device(v)))
   return records
-
 
 def main():
   parser = argparse.ArgumentParser(description=__doc__)
   parser.add_argument('--axis', choices=('roll', 'pitch', 'yaw', 'all'), default='all')
   args = parser.parse_args()
   import cereal.messaging as messaging
-  sm = messaging.SubMaster(['gyroscope'])
+  sm = messaging.SubMaster(['accelerometer', 'gyroscope'])
   results = {}
   for key, instruction, axis in MOVES:
     if args.axis not in ('all', key):
@@ -92,8 +152,12 @@ def main():
     baseline = capture(sm, 2)
     print('MOVE NOW (then hold until STOP)', flush=True)
     motion = capture(sm, 6)
+    print('HOLD in the rotated position for another two seconds.', flush=True)
+    final = capture(sm, 2)
     print('STOP. You may return to the original orientation.', flush=True)
-    results[key] = analyze(baseline, motion, axis)
+    results[key] = analyze(baseline['gyroscope'], motion['gyroscope'], axis)
+    if key == 'yaw':
+      results[key]['gravity_cross_check'] = gravity_check(baseline['accelerometer'], motion['accelerometer'], final['accelerometer'], results[key])
     print(json.dumps(results[key], indent=2))
   print('\nCombined results:')
   print(json.dumps(results, indent=2))
