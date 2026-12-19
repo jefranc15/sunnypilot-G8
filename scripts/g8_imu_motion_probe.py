@@ -1,0 +1,103 @@
+#!/usr/bin/env python3
+"""Read-only G8 motion probe for isolated sensor-only bench testing.
+
+Use the corrected SSC publisher in its separate bench process. Nothing here
+starts a daemon, publishes a message or accesses vehicle controls.
+"""
+import argparse
+import json
+import math
+import statistics
+import time
+
+AXES = ('roll_X', 'pitch_Y', 'yaw_Z')
+MOVES = (
+  ('roll', 'Roll: tilt the USB/right edge DOWN, around the forward-facing camera axis.', 0),
+  ('pitch', 'Pitch: tilt the back camera aim UP, keeping both side edges level.', 1),
+  ('yaw', 'Yaw: turn the back camera aim RIGHT around the vertical axis.', 2),
+)
+
+
+def to_device(v):
+  return [-v[2], -v[1], -v[0]]
+
+
+def analyze(baseline, motion, expected_axis):
+  if len(baseline) < 50 or len(motion) < 100:
+    return {'status': 'insufficient_samples', 'baseline_samples': len(baseline), 'motion_samples': len(motion)}
+  bias = [statistics.median(v[i+1] for v in baseline) for i in range(3)]
+  angle = [0.0] * 3
+  travel = [0.0] * 3
+  valid_seconds = 0.0
+  invalid_intervals = 0
+  peak = [0.0] * 3
+  for first, second in zip(motion, motion[1:]):
+    dt = (second[0] - first[0]) / 1e9
+    if not 0 < dt <= 0.1:
+      invalid_intervals += 1
+      continue
+    valid_seconds += dt
+    for i in range(3):
+      a, b = first[i+1] - bias[i], second[i+1] - bias[i]
+      angle[i] += (a + b) * 0.5 * dt
+      travel[i] += (abs(a) + abs(b)) * 0.5 * dt
+      peak[i] = max(peak[i], abs(a), abs(b))
+  signed_deg = [math.degrees(x) for x in angle]
+  travel_deg = [math.degrees(x) for x in travel]
+  total = sum(travel_deg)
+  fraction = travel_deg[expected_axis] / total if total else 0.0
+  span = (motion[-1][0] - motion[0][0]) / 1e9
+  consistent = (span > 0 and valid_seconds / span >= .95 and fraction >= .70 and
+                20 <= signed_deg[expected_axis] <= 120 and
+                max(abs(signed_deg[i]) for i in range(3) if i != expected_axis) <= 20)
+  return {'status': 'consistent' if consistent else 'repeat_or_review',
+          'expected_positive_axis': AXES[expected_axis], 'baseline_samples': len(baseline),
+          'motion_samples': len(motion), 'sensor_time_span_s': round(span, 3),
+          'valid_integration_s': round(valid_seconds, 3), 'skipped_intervals': invalid_intervals,
+          'bias_rad_s': dict(zip(AXES, bias)),
+          'signed_integrated_deg': dict(zip(AXES, (round(x, 2) for x in signed_deg))),
+          'absolute_integrated_deg': dict(zip(AXES, (round(x, 2) for x in travel_deg))),
+          'peak_rad_s': dict(zip(AXES, (round(x, 3) for x in peak))),
+          'expected_axis_travel_fraction': round(fraction, 3)}
+
+
+def capture(sm, seconds):
+  records = []
+  end = time.monotonic() + seconds
+  while time.monotonic() < end:
+    sm.update(100)
+    if not sm.updated['gyroscope'] or not sm.valid['gyroscope']:
+      continue
+    msg = sm['gyroscope']
+    if str(msg.source) != 'android' or msg.which() != 'gyroUncalibrated':
+      continue
+    v = list(msg.gyroUncalibrated.v)
+    if msg.timestamp > 0 and len(v) == 3 and all(math.isfinite(x) for x in v):
+      records.append((msg.timestamp, *to_device(v)))
+  return records
+
+
+def main():
+  parser = argparse.ArgumentParser(description=__doc__)
+  parser.add_argument('--axis', choices=('roll', 'pitch', 'yaw', 'all'), default='all')
+  args = parser.parse_args()
+  import cereal.messaging as messaging
+  sm = messaging.SubMaster(['gyroscope'])
+  results = {}
+  for key, instruction, axis in MOVES:
+    if args.axis not in ('all', key):
+      continue
+    print(f'\n{instruction}\nStart in normal landscape orientation, earpiece left. Rotate once by about 45 degrees; do not return until STOP.', flush=True)
+    input('Press Enter when ready; keep still for two seconds. ')
+    baseline = capture(sm, 2)
+    print('MOVE NOW (then hold until STOP)', flush=True)
+    motion = capture(sm, 6)
+    print('STOP. You may return to the original orientation.', flush=True)
+    results[key] = analyze(baseline, motion, axis)
+    print(json.dumps(results[key], indent=2))
+  print('\nCombined results:')
+  print(json.dumps(results, indent=2))
+
+
+if __name__ == '__main__':
+  main()
