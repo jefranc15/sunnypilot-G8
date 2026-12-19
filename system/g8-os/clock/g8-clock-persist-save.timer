@@ -1,0 +1,14 @@
+# LG G8 clock persistence — monotonic timer (independent of wall clock)
+[Unit]
+Description=LG G8 save last-known system time every minute
+Requires=g8-clock-persist-restore.service
+After=g8-clock-persist-restore.service
+
+[Timer]
+OnBootSec=60s
+OnUnitActiveSec=60s
+AccuracySec=5s
+Unit=g8-clock-persist-save.service
+
+[Install]
+WantedBy=timers.target

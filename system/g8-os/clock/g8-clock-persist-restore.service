@@ -1,0 +1,21 @@
+# LG G8 clock persistence — restore/save at system boundaries
+[Unit]
+Description=LG G8 restore last-known clock before startup
+DefaultDependencies=no
+After=g8-init.service local-fs.target
+RequiresMountsFor=/data/g8-clock
+Wants=time-set.target
+Before=time-set.target sysinit.target g8-time-sync.service systemd-timesyncd.service g8-openpilot.service shutdown.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/python3 -I /etc/g8-clock-persist/clock.py restore
+ExecStop=/usr/bin/python3 -I /etc/g8-clock-persist/clock.py save
+TimeoutStartSec=10
+TimeoutStopSec=10
+UMask=0077
+
+[Install]
+WantedBy=sysinit.target

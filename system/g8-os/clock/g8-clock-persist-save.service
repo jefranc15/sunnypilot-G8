@@ -1,0 +1,12 @@
+# LG G8 clock persistence — periodic save, never adjusts the system clock
+[Unit]
+Description=LG G8 persist last-known system time
+Requires=g8-clock-persist-restore.service
+After=g8-clock-persist-restore.service
+RequiresMountsFor=/data/g8-clock
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /etc/g8-clock-persist/clock.py save
+TimeoutStartSec=10
+UMask=0077
