@@ -7,6 +7,7 @@ from collections import Counter
 import cereal.messaging as messaging
 from cereal import log
 from openpilot.common.swaglog import cloudlog
+from openpilot.system.sensord.g8_imu_frame import ssc_to_sensor_event
 
 AF_QIPCRTR = getattr(socket, "AF_QIPCRTR", 42)
 QRTR_PORT_CTRL = 0xFFFFFFFE
@@ -368,19 +369,11 @@ class G8SSCConnection:
     return out
 
 
-def _phone_to_openpilot(v):
-  # SSC +X = portrait-right, +Y = earpiece/top, +Z = out through screen.
-  # Mounted landscape facing cabin, earpiece on car-left, USB on car-right.
-  # openpilot device frame is +X forward, +Y right, +Z down.
-  x, y, z = v
-  return [-z, -y, -x]
-
-
 def run_g8_ssc_sensord():
   pm = messaging.PubMaster(["accelerometer", "gyroscope"])
   cloudlog.info(
     "G8 SSC sensord starting: direct Qualcomm SNS over AF_QIPCRTR, "
-    f"rate={SAMPLE_RATE_HZ:.1f} Hz, transform=[-z,-y,-x]"
+    f"rate={SAMPLE_RATE_HZ:.1f} Hz, frame=ssc sensor-event; localizers convert to device frame"
   )
 
   while True:
@@ -401,20 +394,22 @@ def run_g8_ssc_sensord():
           last_data = time.monotonic()
 
         for sensor, timestamp_ns, values, _status in events:
-          mapped = _phone_to_openpilot(values)
+          # Publish standard sensor-event coordinates; locationd and
+          # locationd_llk each perform the device-frame conversion.
+          event_values = ssc_to_sensor_event(values)
           evt = log.SensorEventData.new_message()
           evt.timestamp = timestamp_ns
           evt.source = log.SensorEventData.SensorSource.android
 
           if sensor == "accel":
             vec = evt.init("acceleration")
-            vec.v = mapped
+            vec.v = event_values
             msg = messaging.new_message("accelerometer", valid=True)
             msg.accelerometer = evt
             pm.send("accelerometer", msg)
           elif sensor == "gyro":
             vec = evt.init("gyroUncalibrated")
-            vec.v = mapped
+            vec.v = event_values
             msg = messaging.new_message("gyroscope", valid=True)
             msg.gyroscope = evt
             pm.send("gyroscope", msg)
