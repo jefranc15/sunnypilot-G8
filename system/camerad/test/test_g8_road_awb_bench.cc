@@ -55,18 +55,27 @@ int main() {
     int v = std::lround(122 + 0.25 * (int(a.red) - 0xBC));
     a = step(c, a.blue, a.red, u, v);
   }
-  assert(a.blue == kBlueMax && a.blue_limited);
+  assert(a.blue > 0xF0 && a.blue < kBlueMax && !a.blue_limited);
   assert(a.red > 0xBC && a.red <= kRedMax);
 
   // Step to warm illumination: red must decrease, blue cannot exceed the
   // verified upper bound even if a residual cast remains.
   const auto daylight_red = a.red;
   for (int i = 0; i < 120; ++i) {
-    int u = std::lround(106 + 0.13 * (int(a.blue) - 0xD9));
+    int u = std::lround(106 + 0.15 * (int(a.blue) - 0xD9));
     int v = std::lround(130 + 0.23 * (int(a.red) - 0xB1));
     a = step(c, a.blue, a.red, u, v);
   }
   assert(a.blue == kBlueMax && a.blue_limited);
   assert(a.red < daylight_red && a.red >= kRedMin);
+  // Return to daylight: blue must unwind rather than stay at the warm limit.
+  const auto warm_blue = a.blue;
+  const auto warm_red = a.red;
+  for (int i = 0; i < 180; ++i) {
+    int u = std::lround(119 + 0.14 * (int(a.blue) - 0xD9));
+    int v = std::lround(122 + 0.25 * (int(a.red) - 0xBC));
+    a = step(c, a.blue, a.red, u, v);
+  }
+  assert(a.blue < warm_blue && !a.blue_limited && a.red > warm_red);
   std::cout << "AWB bench controller synthetic tests passed\n";
 }

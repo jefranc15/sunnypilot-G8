@@ -9,7 +9,7 @@
 namespace g8_awb_bench {
 
 constexpr int kBlueMin = 0xB8;
-constexpr int kBlueMax = 0xF0;  // highest verified manual blue gain
+constexpr int kBlueMax = 0x150;  // highest bench-observed manual blue gain; not road-qualified
 constexpr int kRedMin = 0xB0;
 constexpr int kRedMax = 0xD4;   // highest verified manual red gain
 constexpr int kNeutralTarget = 128;

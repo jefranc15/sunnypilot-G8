@@ -13,6 +13,10 @@ Production V4 remains the default.
 | Daylight fixed test | 122 | 127 | F0 | D4 |
 | Warm white V4 | 106 | 130 | D9 | B1 |
 | Warm white fixed daylight gains | 109 | 138 | F0 | D4 |
+| Warm white manual sweep | 113 | 130 | 100 | B1 |
+| Warm white manual sweep | 116 | 130 | 110 | B1 |
+| Warm white manual sweep | 120 | 129 | 130 | B1 |
+| Warm white manual sweep | 124 | 128 | 150 | B1 |
 
 Target neutral chroma is 128/128. These are observed global near-neutral-pixel
 medians for a stationary white-background scene, not independent color truth.
@@ -27,7 +31,7 @@ two-count deadband for three observations; no correction with fewer than 800
 near-neutral samples. Rate is at most four register counts per three 1 Hz
 observations. At neutral, hold the actual gain. Bounds are deliberately limited
 to the existing low bounds and the highest stationary tested manual gains:
-B B8–F0, R B0–D4. A remaining blue error at F0 is expected in warm light: log
+B B8–150, R B0–D4 (hex). A remaining blue error at 150 is possible in warm light: log
 saturation and do not silently widen the range. These values are not qualified
 for use on the road. Color-rich scenes can still bias the near-neutral heuristic.
 
@@ -46,7 +50,7 @@ From the source root:
     /tmp/g8_awb_bench_test
 
 This checks bounded updates, persistence, holds, limit detection, reversal,
-and illustrative synthetic illuminant transitions. Native camerad compilation
+and illustrative synthetic daylight→warm→daylight transitions. Native camerad compilation
 and hardware/optical tests are still required. A full road-safety validation
 would require further diverse illumination, real scene and model replay
 regression evidence, not just a neutral chart.
