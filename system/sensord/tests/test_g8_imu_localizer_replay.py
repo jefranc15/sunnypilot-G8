@@ -99,5 +99,93 @@ class TestG8Replay(unittest.TestCase):
         self.assertEqual(f.read_bytes(), b'untouched')
 
 
+class FakeLearner:
+  def __init__(self, cp, sr, stiffness, offset):
+    self.reset()
+    self.sr = sr
+    self.active = True
+    self.calls = []
+
+  def reset(self, *a):
+    pass
+
+  def handle_log(self, t, which, msg):
+    self.calls.append((t, which, msg))
+    if which == 'livePose':
+      self.sr += msg.angularVelocityDevice.z
+
+  def get_msg(self, valid):
+    return SimpleNamespace(liveParameters=SimpleNamespace(
+      steerRatio=self.sr, steerRatioStd=.5, stiffnessFactor=1.,
+      angleOffsetAverageDeg=0., roll=0., steerRatioValid=True, valid=True))
+
+
+def make_pose(t, yaw=0., valid=True):
+  return SimpleNamespace(timestamp=int(t*1e9), posenetOK=True, sensorsOK=True, inputsOK=True,
+                         angularVelocityDevice=SimpleNamespace(z=yaw, valid=valid),
+                         orientationNED=SimpleNamespace(valid=valid), velocityDevice=SimpleNamespace(valid=valid),
+                         accelerationDevice=SimpleNamespace(valid=valid))
+
+
+class FakePoseEstimator:
+  def __init__(self, t, yaw):
+    self.kf = SimpleNamespace(x=np.zeros(18), P=np.eye(18), t=t)
+    self.yaw = yaw
+
+  def get_msg(self, **kwargs):
+    return Event('livePose', self.kf.t, make_pose(self.kf.t, self.yaw))
+
+
+class TestLearnerComparison(unittest.TestCase):
+  def make_comparison(self):
+    c = replay.LearnerComparison()
+    module = ModuleType('openpilot.selfdrive.locationd.paramsd')
+    module.VehicleParamsLearner = FakeLearner
+    cp = SimpleNamespace(carFingerprint='vehicle', steerRatio=17., mass=1500.,
+                         rotationalInertia=2500., centerToFront=1.2, wheelbase=2.5,
+                         tireStiffnessFront=80000., tireStiffnessRear=80000.)
+    with patch.dict(sys.modules, {'openpilot.selfdrive.locationd.paramsd': module}):
+      c.receive_carparams(cp)
+      c.receive_carparams(cp)
+      with self.assertRaises(ValueError):
+        c.receive_carparams(SimpleNamespace(**(vars(cp) | {'steerRatio': 18.})))
+    return c
+
+  def test_three_arms_equal_seed_and_common_timing(self):
+    c = self.make_comparison()
+    c.observe_input(24.8, 'liveCalibration', SimpleNamespace())
+    c.observe_input(24.9, 'carState', SimpleNamespace())
+    c.observe_input(24.95, 'carState', SimpleNamespace())
+    estimators = {'legacy': FakePoseEstimator(25., 1.),
+                  'corrected': FakePoseEstimator(25.01, .1)}
+    recorded = make_pose(25., .5, valid=False)
+    recorded.posenetOK = False
+    c.on_pose(25.05, recorded, estimators, True)
+    r = c.report()
+    self.assertEqual(r['initial_steer_ratio'], 17.)
+    self.assertEqual(r['counts']['compared_pose_frames'], 1)
+    self.assertEqual(r['modes']['logged_pose']['steer_ratio']['last'], 17.5)
+    self.assertEqual(r['modes']['legacy']['steer_ratio']['last'], 18.)
+    self.assertEqual(r['modes']['corrected']['steer_ratio']['last'], 17.1)
+    for learner in c.learners.values():
+      self.assertEqual([call[:2] for call in learner.calls], [(24.8, 'liveCalibration'), (24.95, 'carState'), (25.05, 'livePose')])
+      pose = learner.calls[-1][2]
+      self.assertEqual(pose.timestamp, recorded.timestamp)
+      self.assertFalse(pose.angularVelocityDevice.valid)
+      self.assertFalse(pose.posenetOK)
+
+  def test_stale_or_misaligned_pose_skips_all_arms(self):
+    c = self.make_comparison()
+    c.observe_input(24.8, 'liveCalibration', SimpleNamespace())
+    c.observe_input(24.9, 'carState', SimpleNamespace())
+    estimators = {'legacy': FakePoseEstimator(25., 1.),
+                  'corrected': FakePoseEstimator(25.3, .1)}
+    c.on_pose(25.05, make_pose(25.), estimators, True)
+    self.assertEqual(c.counts['localizer_timestamp_mismatch_skipped_all_arms'], 1)
+    c.on_pose(26., make_pose(26.), estimators, True)
+    self.assertEqual(c.counts['stale_inputs_skipped_all_arms'], 1)
+    self.assertTrue(all(not l.calls for l in c.learners.values()))
+
+
 if __name__ == '__main__':
   unittest.main()

@@ -75,9 +75,143 @@ def segment_order(path):
   return route, int(index)
 
 
+class LearnerComparison:
+  """Approximate paramsd's livePose-poll batching without running its daemon.
+
+  Both generated pose streams keep recorded validity flags/timestamps. The
+  logged-pose arm helps reveal discrepancies caused by fresh localization
+  initialization or simplified replay scheduling. Nothing is published.
+  """
+  def __init__(self):
+    self.learners = {}
+    self.cp_signature = None
+    self.latest = {}
+    self.pending = {}
+    self.counts = Counter()
+    self.series = defaultdict(lambda: defaultdict(list))
+    self.seed = None
+
+  def receive_carparams(self, cp):
+    from openpilot.selfdrive.locationd.paramsd import VehicleParamsLearner
+
+    fields = ('steerRatio', 'mass', 'rotationalInertia', 'centerToFront',
+              'wheelbase', 'tireStiffnessFront', 'tireStiffnessRear')
+    signature = (str(cp.carFingerprint), *(float(getattr(cp, k)) for k in fields))
+    if self.cp_signature is not None:
+      if signature != self.cp_signature:
+        raise ValueError('CarParams changed during learner replay; refusing mixed vehicle parameters')
+      return
+    if any(not math.isfinite(v) or v <= 0 for v in signature[1:]) or cp.wheelbase <= cp.centerToFront:
+      raise ValueError('Recorded CarParams lack valid vehicle model constants')
+    self.cp_signature = signature
+    self.seed = float(cp.steerRatio)
+
+    class TrackingLearner(VehicleParamsLearner):
+      def __init__(self, *args):
+        self.replay_resets = 0
+        super().__init__(*args)
+        self.replay_resets = 0
+
+      def reset(self, *args, **kw):
+        self.replay_resets += 1
+        return super().reset(*args, **kw)
+
+    self.learners = {mode: TrackingLearner(cp, self.seed, 1.0, 0.0)
+                     for mode in ('logged_pose', 'legacy', 'corrected')}
+
+  def observe_input(self, t, which, msg):
+    self.latest[which] = (t, msg)
+    self.pending[which] = (t, msg)
+
+  def on_pose(self, t, recorded, estimators, warmed_up):
+    if not self.learners or any(k not in self.latest for k in ('carState', 'liveCalibration')):
+      self.counts['missing_cp_or_inputs'] += 1
+      return
+    if not warmed_up:
+      self.counts['warmup_frames_skipped'] += 1
+      return
+    if any(not 0 <= t-self.latest[k][0] <= limit for k, limit in (('carState', .5), ('liveCalibration', 1.0))):
+      self.counts['stale_inputs_skipped_all_arms'] += 1
+      return
+    pose_t = recorded.timestamp * 1e-9
+    if not 0 < pose_t or abs(t-pose_t) > .5:
+      self.counts['bad_recorded_pose_timestamp'] += 1
+      return
+    import numpy as np
+    generated = {}
+    for mode, estimator in estimators.items():
+      kf = estimator.kf
+      if not np.isfinite(kf.x).all() or not np.isfinite(kf.P).all() or not math.isfinite(kf.t):
+        self.counts['nonfinite_localizer_state_skipped_all_arms'] += 1
+        return
+      if abs(kf.t-pose_t) > .15:
+        self.counts['localizer_timestamp_mismatch_skipped_all_arms'] += 1
+        return
+      event = estimator.get_msg(sensors_valid=bool(recorded.sensorsOK),
+                                inputs_valid=bool(recorded.inputsOK),
+                                filter_valid=bool(recorded.angularVelocityDevice.valid))
+      pose = event.livePose
+      # Keep transport and measurement validity and time common to all arms.
+      # Only pose values/covariances are replaced by replayed estimates.
+      pose.timestamp = recorded.timestamp
+      pose.posenetOK = recorded.posenetOK
+      for field in ('orientationNED', 'velocityDevice', 'angularVelocityDevice', 'accelerationDevice'):
+        getattr(pose, field).valid = getattr(recorded, field).valid
+      generated[mode] = event
+
+    # Approximate the real paramsd poll: use latest updated car/calibration
+    # message in each batch, sorted by recorded event publication time.
+    for mode, learner in self.learners.items():
+      pose = recorded if mode == 'logged_pose' else generated[mode].as_reader().livePose
+      batch = [(time, kind, msg) for kind, (time, msg) in self.pending.items()]
+      batch.append((t, 'livePose', pose))
+      for time, kind, msg in sorted(batch, key=lambda x: x[0]):
+        learner.handle_log(time, kind, msg)
+      # get_msg builds a Cap'n Proto event in memory and does not publish it.
+      result = learner.get_msg(valid=True).liveParameters
+      m = self.series[mode]
+      for field in ('steerRatio', 'steerRatioStd', 'stiffnessFactor', 'angleOffsetAverageDeg'):
+        m[field].append(float(getattr(result, field)))
+      m['road_roll_deg'].append(math.degrees(float(result.roll)))
+      m['active'].append(bool(learner.active))
+      m['steerRatioValid'].append(bool(result.steerRatioValid))
+      m['learner_internal_valid'].append(bool(result.valid))
+    self.pending.clear()
+    self.counts['compared_pose_frames'] += 1
+
+  def report(self):
+    return {
+      'scope': 'actual VehicleParamsLearner, in-memory only, fresh equal CP ratio seeds, stiffness 1, offset 0; logged pose validity/timing common across arms; approximated livePose-poll batching',
+      'status': 'comparison_finished_not_safety_validation' if self.counts['compared_pose_frames'] else 'insufficient_comparison_data',
+      'initial_steer_ratio': self.seed,
+      'counts': dict(self.counts),
+      'modes': {mode: {
+        'filter_reset_calls': learner.replay_resets,
+        'steer_ratio': finite_summary(self.series[mode]['steerRatio']),
+        'steer_ratio_std': finite_summary(self.series[mode]['steerRatioStd']),
+        'stiffness_factor': finite_summary(self.series[mode]['stiffnessFactor']),
+        'angle_offset_average_deg': finite_summary(self.series[mode]['angleOffsetAverageDeg']),
+        'road_roll_deg': finite_summary(self.series[mode]['road_roll_deg']),
+        'active_frames': sum(self.series[mode]['active']),
+        'steer_ratio_valid_frames': sum(self.series[mode]['steerRatioValid']),
+        'learner_internal_valid_frames': sum(self.series[mode]['learner_internal_valid']),
+      } for mode, learner in self.learners.items()},
+      'limitations': [
+        'Not the paramsd daemon: no IPC, full all_checks gating, historical cached learner state, or controls.',
+        'Learner starts after 20 seconds of localization warmup, with the recorded CarParams steerRatio.',
+        'Generated livePose values/covariances come from fresh localization filters; pose timestamps and validity flags come from the logged livePose.',
+        'Only latest updated carState and liveCalibration per valid pose are fed, approximating the SubMaster poll.',
+        'Logged-pose arm is a control using original recorded localization, not a reproduction of historical persisted learner state.',
+        'A better learned steer ratio does not by itself establish a safe drive configuration.',
+      ],
+    }
+
+
+
 def main():
   parser = argparse.ArgumentParser(description=__doc__)
   parser.add_argument('--published-frame', required=True, choices=('legacy-device', 'ssc'))
+  parser.add_argument('--learner-replay', action='store_true', help='also compare actual learner on logged and reconstructed poses')
   parser.add_argument('paths', type=Path, nargs='+')
   args = parser.parse_args()
   paths = sorted({p.resolve(strict=True) for p in args.paths}, key=segment_order)
@@ -100,6 +234,7 @@ def main():
       return super().reset(*a, **kw)
 
   estimators = {'legacy': TrackingEstimator(), 'corrected': TrackingEstimator()}
+  comparison = LearnerComparison() if args.learner_replay else None
   counts = {mode: defaultdict(Counter) for mode in estimators}
   stationary = defaultdict(list)
   metrics = {mode: defaultdict(list) for mode in estimators}
@@ -132,13 +267,19 @@ def main():
         continue
       if which == 'carParams':
         logged_cp_sr.append(float(msg.steerRatio))
+        if comparison is not None:
+          comparison.receive_carparams(msg)
         continue
       if which == 'livePose':
         if msg.angularVelocityDevice.valid:
           logged_yaw.append(float(msg.angularVelocityDevice.z))
+        if comparison is not None:
+          comparison.on_pose(t, msg, estimators, t-first_t >= WARMUP_S)
         continue
       if which == 'carState':
         speed, speed_time = abs(float(msg.vEgo)), t
+      if comparison is not None and which in ('carState', 'liveCalibration'):
+        comparison.observe_input(t, which, msg)
       sensor_field = SENSOR_FIELDS.get(which)
       raw = None
       if sensor_field:
@@ -215,6 +356,11 @@ def main():
       'Native LLK and end-to-end process validity behavior require separate validation.',
     ],
   }
+  if comparison is not None:
+    report['learner_comparison'] = comparison.report()
+    report['scope'] += '; optional learner comparison reported separately'
+    report['limitations'] = [v for v in report['limitations'] if 'no steering-ratio learner' not in v]
+    report['limitations'].append('Logged liveParameters remain observations only; optional read-only learner replay is reported separately.')
   print(json.dumps(report, indent=2, allow_nan=False))
 
 
