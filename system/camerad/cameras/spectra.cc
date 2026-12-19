@@ -3033,6 +3033,7 @@ bool SpectraCamera::handle_camera_event(const cam_req_mgr_message *event_data) {
       g8_dynamic_awb && g8_awb_is_road &&
       getenv("G8_DYNAMIC_AWB_ROAD") != nullptr &&
       getenv("DISABLE_DRIVER") != nullptr && getenv("DISABLE_WIDE_ROAD") != nullptr &&
+      getenv("G8_CAMERA_TARGET_DRIVER") == nullptr && getenv("G8_CAMERA_TARGET_WIDE") == nullptr &&
       getenv("G8_DYNAMIC_CCM_ROAD") == nullptr && getenv("G8_IFE_WB_TEST") == nullptr;
   static g8_awb_bench::Controller g8_v5_controller;
 
