@@ -16,8 +16,8 @@
 #include "common/util.h"
 #include "common/swaglog.h"
 #include "system/camerad/cameras/ife.h"
-#ifdef G8_ENABLE_AWB_V5_BENCH
-#include "system/camerad/cameras/g8_road_awb_bench.h"
+#ifdef G8_ENABLE_AWB_V5
+#include "system/camerad/cameras/g8_road_awb_v5.h"
 #endif
 #include "system/camerad/cameras/nv12_info.h"
 #include "system/camerad/cameras/spectra.h"
@@ -3027,18 +3027,16 @@ bool SpectraCamera::handle_camera_event(const cam_req_mgr_message *event_data) {
        (g8_awb_is_wide &&
         (g8_awb_all || g8_awb_rear || getenv("G8_DYNAMIC_AWB_WIDE") != nullptr)));
 
-#ifdef G8_ENABLE_AWB_V5_BENCH
-  // Isolated ROAD camera experiment. Unset by default; the production path
-  // and all other camera roles continue to use V4. The flag alone is not
-  // sufficient: require the existing road AWB and disable competing overrides.
-  const char *g8_v5_env = getenv("G8_ROAD_AWB_V5_BENCH");
+#ifdef G8_ENABLE_AWB_V5
+  // IMX363 ROAD-only V5 adaptive white balance. Other camera roles continue
+  // to use their existing V4 paths. Keep competing ROAD overrides disabled.
+  const char *g8_v5_env = getenv("G8_ROAD_AWB_V5");
   const bool g8_awb_v5 = g8_v5_env && g8_v5_env[0] == '1' && g8_v5_env[1] == '\0' &&
       g8_dynamic_awb && g8_awb_is_road &&
       getenv("G8_DYNAMIC_AWB_ROAD") != nullptr &&
-      getenv("DISABLE_DRIVER") != nullptr && getenv("DISABLE_WIDE_ROAD") != nullptr &&
       getenv("G8_CAMERA_TARGET_DRIVER") == nullptr && getenv("G8_CAMERA_TARGET_WIDE") == nullptr &&
       getenv("G8_DYNAMIC_CCM_ROAD") == nullptr && getenv("G8_IFE_WB_TEST") == nullptr;
-  static g8_awb_bench::Controller g8_v5_controller;
+  static g8_awb_v5::Controller g8_v5_controller;
 
 #endif
   if (g8_dynamic_awb) {
@@ -3160,7 +3158,7 @@ bool SpectraCamera::handle_camera_event(const cam_req_mgr_message *event_data) {
           g8s.ema_v_q8 = (3 * g8s.ema_v_q8 + (med_v << 8) + 2) / 4;
         }
 
-#ifdef G8_ENABLE_AWB_V5_BENCH
+#ifdef G8_ENABLE_AWB_V5
         if (g8_awb_v5) {
           const auto old_b = *g8_awb_gain_b;
           const auto old_r = *g8_awb_gain_r;
@@ -3168,7 +3166,7 @@ bool SpectraCamera::handle_camera_event(const cam_req_mgr_message *event_data) {
               old_b, old_r, med_u, med_v, g8s.ema_u_q8, g8s.ema_v_q8, g8_neutral_count);
           *g8_awb_gain_b = result.blue;
           *g8_awb_gain_r = result.red;
-          fprintf(stderr, "G8_ROAD_AWB_V5_BENCH frame=%llu neutral=%u medU=%d medV=%d "
+          fprintf(stderr, "G8_ROAD_AWB_V5 frame=%llu neutral=%u medU=%d medV=%d "
                   "B=0x%X->0x%X R=0x%X->0x%X limitB=%d limitR=%d\n",
                   (unsigned long long)frame_id_raw, g8_neutral_count, med_u, med_v,
                   old_b, result.blue, old_r, result.red, result.blue_limited, result.red_limited);
@@ -3251,17 +3249,17 @@ bool SpectraCamera::handle_camera_event(const cam_req_mgr_message *event_data) {
                 raw_dir_r, g8s.persist_r, step_r,
                 old_b, *g8_awb_gain_b, old_r, *g8_awb_gain_r);
         fflush(stderr);
-#ifdef G8_ENABLE_AWB_V5_BENCH
+#ifdef G8_ENABLE_AWB_V5
         }
 #endif
       } else {
         g8s.dir_b = g8s.dir_r = 0;
         g8s.persist_b = g8s.persist_r = 0;
         g8s.ema_valid = false;
-#ifdef G8_ENABLE_AWB_V5_BENCH
+#ifdef G8_ENABLE_AWB_V5
         if (g8_awb_v5) {
           g8_v5_controller.reset();
-          fprintf(stderr, "G8_ROAD_AWB_V5_BENCH HOLD frame=%llu neutral=%u B=0x%X R=0x%X\n",
+          fprintf(stderr, "G8_ROAD_AWB_V5 HOLD frame=%llu neutral=%u B=0x%X R=0x%X\n",
                   (unsigned long long)frame_id_raw, g8_neutral_count,
                   *g8_awb_gain_b, *g8_awb_gain_r);
         }

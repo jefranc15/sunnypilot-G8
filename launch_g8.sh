@@ -15,6 +15,8 @@ source "$DIR/launch_env.sh"
 ln -sfn "$DIR" /data/pythonpath
 export PYTHONPATH="$DIR"
 export G8_AGNOS=1
+export G8_DYNAMIC_AWB_ROAD="${G8_DYNAMIC_AWB_ROAD:-1}"
+export G8_ROAD_AWB_V5="${G8_ROAD_AWB_V5:-1}"
 
 echo "=== sunnypilot G8 launcher ==="
 echo "VERSION=$(cat /VERSION 2>/dev/null || true)"

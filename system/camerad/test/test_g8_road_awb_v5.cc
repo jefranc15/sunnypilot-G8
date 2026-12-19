@@ -1,9 +1,9 @@
 #include <cassert>
 #include <cmath>
 #include <iostream>
-#include "system/camerad/cameras/g8_road_awb_bench.h"
+#include "system/camerad/cameras/g8_road_awb_v5.h"
 
-using namespace g8_awb_bench;
+using namespace g8_awb_v5;
 
 static Result step(Controller &c, uint32_t b, uint32_t r, int u, int v, unsigned n = 6500) {
   return c.update(b, r, u, v, u * 256, v * 256, n);
@@ -77,5 +77,6 @@ int main() {
     a = step(c, a.blue, a.red, u, v);
   }
   assert(a.blue < warm_blue && !a.blue_limited && a.red > warm_red);
-  std::cout << "AWB bench controller synthetic tests passed\n";
+  std::cout << "AWB V5 controller synthetic tests passed\n";
 }
+

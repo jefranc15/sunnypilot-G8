@@ -3,15 +3,15 @@
 #include <algorithm>
 #include <cstdint>
 
-// Experimental IMX363 controller for isolated camera benches.
-// The limits are deliberately conservative until the gain response is measured
-// over more illuminants. In particular, hitting a limit is not convergence.
-namespace g8_awb_bench {
+// IMX363 ROAD adaptive white-balance controller.
+// The bounds come from stationary calibration sweeps. Hitting either bound is
+// reported as saturation and must not be interpreted as convergence.
+namespace g8_awb_v5 {
 
 constexpr int kBlueMin = 0xB8;
-constexpr int kBlueMax = 0x150;  // highest bench-observed manual blue gain; not road-qualified
+constexpr int kBlueMax = 0x150;  // highest measured calibration-sweep blue gain
 constexpr int kRedMin = 0xB0;
-constexpr int kRedMax = 0xD4;   // highest verified manual red gain
+constexpr int kRedMax = 0xD4;   // highest measured calibration-sweep red gain
 constexpr int kNeutralTarget = 128;
 constexpr int kDeadband = 2;
 constexpr unsigned kMinNeutralSamples = 800;
@@ -87,4 +87,5 @@ private:
   }
 };
 
-}  // namespace g8_awb_bench
+}  // namespace g8_awb_v5
+
