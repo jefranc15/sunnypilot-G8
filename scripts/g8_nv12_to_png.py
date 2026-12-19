@@ -41,14 +41,18 @@ def nv12_to_rgb(data: bytes, layout: dict[str, int]) -> np.ndarray:
     raise ValueError("visible width and height must be positive even numbers")
   if width > stride or height > y_height or height // 2 > uv_height:
     raise ValueError("visible dimensions exceed the captured NV12 planes")
-  if expected != uv_offset + stride * uv_height:
-    raise ValueError("reported yuv_size does not match the plane layout")
+  y_end = stride * y_height
+  uv_end = uv_offset + stride * uv_height
+  # VENUS allocations include extra data and aligned trailing storage after UV.
+  # Keep validating the actual allocation size, but decode only the planes.
+  if uv_offset < y_end or uv_end > expected:
+    raise ValueError("reported NV12 planes overlap or exceed the allocation")
   if len(data) != expected:
     raise ValueError(f"capture size is {len(data)} bytes; expected {expected}")
 
   raw = np.frombuffer(data, dtype=np.uint8)
-  y = raw[:stride * y_height].reshape(y_height, stride)[:height, :width].astype(np.int32)
-  uv = raw[uv_offset:expected].reshape(uv_height, stride)[:height // 2, :width]
+  y = raw[:y_end].reshape(y_height, stride)[:height, :width].astype(np.int32)
+  uv = raw[uv_offset:uv_end].reshape(uv_height, stride)[:height // 2, :width]
   u = np.repeat(np.repeat(uv[:, 0::2], 2, axis=0), 2, axis=1).astype(np.int32) - 128
   v = np.repeat(np.repeat(uv[:, 1::2], 2, axis=0), 2, axis=1).astype(np.int32) - 128
 
