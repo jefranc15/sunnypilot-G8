@@ -80,6 +80,21 @@ def angle_between(a, b):
   return math.degrees(math.acos(max(-1.0, min(1.0, dot(a, b) / mag))))
 
 
+
+def orientation_precheck(accel):
+  if len(accel) < 50:
+    return {'status': 'insufficient_samples', 'samples': len(accel)}
+  a = median_vec(accel)
+  a_norm = norm(a)
+  if not 8.5 <= a_norm <= 11:
+    return {'status': 'gravity_magnitude_outside_bench_range', 'device_xyz_m_s2': a, 'norm_m_s2': a_norm}
+  down = [-v / a_norm for v in a]
+  tilt = angle_between(down, [0, 0, 1])
+  return {'status': 'upright' if tilt <= 15 else 'not_in_expected_device_frame',
+          'device_xyz_m_s2': a, 'norm_m_s2': round(a_norm, 3),
+          'down_unit_xyz': [round(x, 4) for x in down], 'initial_device_z_tilt_deg': round(tilt, 2)}
+
+
 def gravity_check(before, motion, after, gyro_report):
   """Cross-check a slow yaw turn using stationary gravity before and after."""
   counts = {'before': len(before), 'motion': len(motion), 'after': len(after)}
@@ -150,6 +165,13 @@ def main():
     print(f'\n{instruction}\nStart in normal landscape orientation, earpiece left. Rotate once by about 45 degrees; do not return until STOP.', flush=True)
     input('Press Enter when ready; keep still for two seconds. ')
     baseline = capture(sm, 2)
+    if key == 'yaw':
+      precheck = orientation_precheck(baseline['accelerometer'])
+      print('Orientation precheck:', json.dumps(precheck, indent=2), flush=True)
+      if precheck['status'] != 'upright':
+        print('STOP: no motion test performed. Verify the physical mounting orientation; do not change axes to force a pass.', flush=True)
+        results[key] = {'status': 'orientation_precheck_failed', 'orientation_precheck': precheck}
+        continue
     print('MOVE NOW (then hold until STOP)', flush=True)
     motion = capture(sm, 6)
     print('HOLD in the rotated position for another two seconds.', flush=True)
