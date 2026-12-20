@@ -359,7 +359,7 @@ void SpectraCamera::camera_open(VisionIpcServer *v) {
   if (getenv("G8_CAMERA_QUEUE_ONLY") != nullptr) {
     const char *target =
       getenv("G8_CAMERA_TARGET_DRIVER") != nullptr ? "IMX520" :
-      (getenv("G8_CAMERA_TARGET_WIDE") != nullptr ? "IMX351" : "IMX363");
+      (g8_imx351(cc) ? "IMX351" : "IMX363");
 
     fprintf(stderr, "G8_QUEUE_READY sensor=%d depth=%d\n", cc.camera_num, ife_buf_depth);
     fprintf(stderr,
@@ -500,7 +500,7 @@ void SpectraCamera::sensors_i2c(const struct i2c_random_wr_payload* dat, int len
 
 int SpectraCamera::sensors_init() {
   const bool g8_camera = getenv("G8_AGNOS") != nullptr;
-  const bool g8_wide = g8_camera && getenv("G8_CAMERA_TARGET_WIDE") != nullptr;
+  const bool g8_wide = g8_camera && g8_imx351(cc);
   const bool g8_driver = g8_camera && getenv("G8_CAMERA_TARGET_DRIVER") != nullptr;
   // G8_DUAL_ROAD_DRIVER_V2:
   // - normal logical DRIVER is physical IMX520 slot 1
@@ -1788,7 +1788,7 @@ bool SpectraCamera::openSensor() {
 
   // Figure out which sensor we have
   if (getenv("G8_AGNOS") != nullptr) {
-    const bool g8_wide = getenv("G8_CAMERA_TARGET_WIDE") != nullptr;
+    const bool g8_wide = g8_imx351(cc);
     const bool g8_driver = getenv("G8_CAMERA_TARGET_DRIVER") != nullptr;
 
     if (g8_wide && g8_driver) {
@@ -1809,7 +1809,16 @@ bool SpectraCamera::openSensor() {
     } else if (g8_wide) {
       fprintf(stderr, "G8_IMX351_PROBE_PATCH selecting IMX351 slot=%d\n", cc.camera_num);
       fflush(stderr);
-      if (!init_sensor_lambda(new IMX351G8)) {
+      auto *wide = new IMX351G8;
+      if (G8_REAR_PREVIEW) {
+        // Same pixel clock and line length. Scale the 30.03 Hz donor mode
+        // from 2680 to 4020 lines for ~20 Hz. Keep the original exposure cap.
+        for (auto &reg : wide->init_reg_array) {
+          if (reg.reg_addr == 0x0340) reg.reg_data = 0x0f;
+          if (reg.reg_addr == 0x0341) reg.reg_data = 0xb4;
+        }
+      }
+      if (!init_sensor_lambda(wide)) {
         LOGE("** G8 IMX351 sensor %d FAILED bringup, disabling", cc.camera_num);
         enabled = false;
         return false;
@@ -1830,7 +1839,7 @@ bool SpectraCamera::openSensor() {
   if (getenv("G8_CAMERA_PROBE_ONLY") != nullptr) {
     const char *target =
       getenv("G8_CAMERA_TARGET_DRIVER") != nullptr ? "IMX520" :
-      (getenv("G8_CAMERA_TARGET_WIDE") != nullptr ? "IMX351" : "IMX363");
+      (g8_imx351(cc) ? "IMX351" : "IMX363");
     fprintf(stderr, "G8_PROBE_ONLY_SUCCESS sensor=%d target=%s\n", cc.camera_num, target);
     fflush(stderr);
     enabled = false;
@@ -1912,7 +1921,7 @@ bool SpectraCamera::openSensor() {
   if (getenv("G8_CAMERA_CONFIG_ONLY") != nullptr) {
     const char *target =
       getenv("G8_CAMERA_TARGET_DRIVER") != nullptr ? "IMX520" :
-      (getenv("G8_CAMERA_TARGET_WIDE") != nullptr ? "IMX351" : "IMX363");
+      (g8_imx351(cc) ? "IMX351" : "IMX363");
     fprintf(stderr,
             "G8_IMX520_CONFIG_V1 BEGIN sensor=%d target=%s writes=%zu size=%ux%u\n",
             cc.camera_num, target, sensor->init_reg_array.size(),
@@ -2322,7 +2331,7 @@ bool SpectraCamera::openSensor() {
   if (getenv("G8_CAMERA_CONFIG_ONLY") != nullptr) {
     const char *target =
       getenv("G8_CAMERA_TARGET_DRIVER") != nullptr ? "IMX520" :
-      (getenv("G8_CAMERA_TARGET_WIDE") != nullptr ? "IMX351" : "IMX363");
+      (g8_imx351(cc) ? "IMX351" : "IMX363");
     fprintf(stderr,
             "G8_IMX520_CONFIG_V1 DONE sensor=%d target=%s enabled=%d writes=%zu size=%ux%u\n",
             cc.camera_num, target, enabled ? 1 : 0, sensor->init_reg_array.size(),
@@ -2594,7 +2603,7 @@ void SpectraCamera::configICP() {
 void SpectraCamera::configCSIPHY() {
   int csiphy_index = cc.camera_num;
   if (getenv("G8_AGNOS") != nullptr) {
-    if (getenv("G8_CAMERA_TARGET_WIDE") != nullptr) {
+    if (g8_imx351(cc)) {
       csiphy_index = 1;
     } else if (getenv("G8_CAMERA_TARGET_DRIVER") != nullptr ||
                cc.stream_type == VISION_STREAM_DRIVER) {
@@ -2610,7 +2619,7 @@ void SpectraCamera::configCSIPHY() {
   if (getenv("G8_CAMERA_PHY_ONLY") != nullptr || getenv("G8_CAMERA_START_ONLY") != nullptr) {
     const char *target =
       getenv("G8_CAMERA_TARGET_DRIVER") != nullptr ? "IMX520" :
-      (getenv("G8_CAMERA_TARGET_WIDE") != nullptr ? "IMX351" : "IMX363");
+      (g8_imx351(cc) ? "IMX351" : "IMX363");
     fprintf(stderr,
             "G8_IMX520_START_V1 CSIPHY_OPEN target=%s camera_num=%d index=%d ife_phy=%u\n",
             target, cc.camera_num, csiphy_index, cc.phy);
@@ -2647,7 +2656,7 @@ void SpectraCamera::configCSIPHY() {
       (cc.stream_type == VISION_STREAM_DRIVER ||
        getenv("G8_CAMERA_TARGET_DRIVER") != nullptr);
     const bool g8_wide_phy =
-      getenv("G8_AGNOS") != nullptr && getenv("G8_CAMERA_TARGET_WIDE") != nullptr;
+      getenv("G8_AGNOS") != nullptr && g8_imx351(cc);
 
     csiphy_info->lane_mask = g8_driver_phy ? 0x7 : 0x1f;
     // Keep the already-proven LG physical mapping. With lane_cnt=2/mask=0x7,
@@ -3012,8 +3021,7 @@ bool SpectraCamera::handle_camera_event(const cam_req_mgr_message *event_data) {
   const bool g8_awb_rear = getenv("G8_DYNAMIC_AWB_REAR") != nullptr;
   const bool g8_awb_is_driver = cc.stream_type == VISION_STREAM_DRIVER;
   const bool g8_awb_is_wide =
-      cc.stream_type == VISION_STREAM_WIDE_ROAD ||
-      getenv("G8_CAMERA_TARGET_WIDE") != nullptr;
+      g8_imx351(cc);
   const bool g8_awb_is_road =
       cc.stream_type == VISION_STREAM_ROAD &&
       !g8_awb_is_wide && !g8_awb_is_driver;
@@ -3401,6 +3409,11 @@ bool SpectraCamera::processFrame(int buf_idx, uint64_t request_id, uint64_t fram
 }
 
 bool SpectraCamera::syncFirstFrame(int camera_id, uint64_t request_id, uint64_t raw_id, uint64_t timestamp, bool staggered) {
+  // The two preview sensors are free-running. Give each its own frame
+  // origin without declaring the rear pair synchronized for inference.
+  if (G8_REAR_PREVIEW) {
+    return !camera_sync_data.emplace(camera_id, SyncData{timestamp, raw_id + 1, staggered}).second;
+  }
   if (first_frame_synced) return true;
 
   // Store the frame data for this camera

@@ -92,8 +92,7 @@ void CameraState::init(VisionIpcServer *v) {
   // coarse=2660 lines, analog gain=1x. This block does not perform I2C.
   const bool g8_imx351_wide_ae_seed =
       getenv("G8_AGNOS") != nullptr &&
-      getenv("G8_CAMERA_TARGET_WIDE") != nullptr &&
-      camera.cc.stream_type == VISION_STREAM_ROAD &&
+      g8_imx351(camera.cc) &&
       camera.sensor->frame_width == 2328 &&
       camera.sensor->frame_height == 1312;
   if (g8_imx351_wide_ae_seed) {
@@ -188,7 +187,7 @@ void CameraState::set_exposure_rect() {
   // that buffer. Use a conservative centered 50% rectangle, guaranteed inside
   // the actual VisionIPC output, then let the normal exposure estimator run.
   if (getenv("G8_AGNOS") != nullptr &&
-      getenv("G8_CAMERA_TARGET_WIDE") != nullptr &&
+      g8_imx351(camera.cc) &&
       camera.sensor->frame_width == 2328 &&
       camera.sensor->frame_height == 1312) {
     const int w = (int)camera.buf.out_img_width;
@@ -256,8 +255,7 @@ void CameraState::set_camera_exposure(float grey_frac) {
   // Same controller as MAIN; only sensor limits/register conversion differ.
   const bool g8_imx351_auto_ae =
       getenv("G8_AGNOS") != nullptr &&
-      getenv("G8_CAMERA_TARGET_WIDE") != nullptr &&
-      camera.cc.stream_type == VISION_STREAM_ROAD &&
+      g8_imx351(camera.cc) &&
       camera.sensor->frame_width == 2328 &&
       camera.sensor->frame_height == 1312;
 
@@ -587,9 +585,10 @@ void camerad_thread() {
       } else if (g8_explicit_target) {
         // Preserve all earlier ROAD-harness target tests.
         if (config.stream_type != VISION_STREAM_ROAD) continue;
+      } else if (G8_REAR_PREVIEW) {
+        if (config.stream_type == VISION_STREAM_DRIVER) continue;
       } else {
-        // G8_DUAL_ROAD_DRIVER_V2: production manager launch uses ROAD + DRIVER.
-        // WIDE remains intentionally deferred to the next stage.
+        // Default G8 configuration retains ROAD + DRIVER.
         if (config.stream_type == VISION_STREAM_WIDE_ROAD) continue;
       }
     }

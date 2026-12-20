@@ -1,5 +1,10 @@
 #pragma once
 
+#include <cstdint>
+#include <cstdlib>
+#include <string_view>
+#include <unistd.h>
+
 #include "common/util.h"
 #include "cereal/gen/cpp/log.capnp.h"
 #include "msgq/visionipc/visionipc_server.h"
@@ -17,6 +22,19 @@ const bool G8_AGNOS_CAMERA = getenv("G8_AGNOS") != nullptr;
 const bool G8_WIDE_CAMERA_TEST = G8_AGNOS_CAMERA && getenv("G8_CAMERA_TARGET_WIDE") != nullptr;
 const bool G8_DRIVER_CAMERA_TEST = G8_AGNOS_CAMERA && getenv("G8_CAMERA_TARGET_DRIVER") != nullptr;
 
+// Bench mode must match common/g8_camera.py. Explicit single-sensor tests
+// keep their original mapping. Never open both DRIVER and WIDE on slot 2.
+static inline bool g8_rear_preview_enabled() {
+  auto on = [](const char *key) {
+    const char *value = getenv(key);
+    return value && std::string_view(value) == "1";
+  };
+  return on("G8_AGNOS") && on("NOBOARD") && on("G8_DUMMY_ALLOW_ONROAD") &&
+         on("G8_REAR_PREVIEW") && on("DISABLE_DRIVER") && !getenv("DISABLE_WIDE_ROAD") && !getenv("DISABLE_ROAD") &&
+         !G8_WIDE_CAMERA_TEST && !G8_DRIVER_CAMERA_TEST && access("/G8", F_OK) == 0;
+}
+const bool G8_REAR_PREVIEW = g8_rear_preview_enabled();
+
 // For the comma 3X three camera platform
 
 struct CameraConfig {
@@ -32,16 +50,21 @@ struct CameraConfig {
   bool staggered_sof;  // SOF is staggered (half-period offset) from other cameras
 };
 
+static inline bool g8_imx351(const CameraConfig &config) {
+  return (G8_REAR_PREVIEW && config.stream_type == VISION_STREAM_WIDE_ROAD) ||
+         (G8_WIDE_CAMERA_TEST && config.stream_type == VISION_STREAM_ROAD);
+}
+
 // NOTE: to be able to disable road and wide road, we still have to configure the sensor over i2c
 // If you don't do this, the strobe GPIO is an output (even in reset it seems!)
 const CameraConfig WIDE_ROAD_CAMERA_CONFIG = {
-  .camera_num = 0,
+  .camera_num = G8_REAR_PREVIEW ? 2 : 0,
   .stream_type = VISION_STREAM_WIDE_ROAD,
   .focal_len = 1.71,
   .publish_name = "wideRoadCameraState",
   .init_camera_state = &cereal::Event::Builder::initWideRoadCameraState,
   .enabled = !getenv("DISABLE_WIDE_ROAD"),
-  .phy = CAM_ISP_IFE_IN_RES_PHY_0,
+  .phy = (uint32_t)(G8_REAR_PREVIEW ? CAM_ISP_IFE_IN_RES_PHY_1 : CAM_ISP_IFE_IN_RES_PHY_0),
   .vignetting_correction = false,
   .output_type = ISP_IFE_PROCESSED,
   .staggered_sof = false,

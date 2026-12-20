@@ -11,6 +11,7 @@ from cereal.messaging import PubMaster, SubMaster
 from msgq.visionipc import VisionIpcClient, VisionStreamType, VisionBuf
 from opendbc.car.car_helpers import get_demo_car_params
 from openpilot.common.swaglog import cloudlog
+from openpilot.common.g8_camera import rear_preview_enabled
 from openpilot.common.params import Params
 from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.common.realtime import config_realtime_process, DT_MDL
@@ -102,7 +103,9 @@ class ModelState(ModelStateBase):
     self.parser = Parser()
     self.frame_buf_params = {k: get_nv12_info(cam_w, cam_h) for k in ('img', 'big_img')}
     self.run_policy = jits['run_policy']
-    self.warp_enqueue = jits[(cam_w,cam_h)]
+    self.warp_enqueue = jits.get((cam_w, cam_h))
+    if not callable(self.warp_enqueue):
+      raise RuntimeError(f"Missing driving model warp for {cam_w}x{cam_h}. Rebuild {modeld_pkl_path(usbgpu)}")
 
   def slice_outputs(self, model_outputs: np.ndarray, output_slices: dict[str, slice]) -> dict[str, np.ndarray]:
     parsed_model_outputs = {k: model_outputs[np.newaxis, v] for k,v in output_slices.items()}
@@ -167,6 +170,13 @@ def main(demo=False):
   while True:
     available_streams = VisionIpcClient.available_streams("camerad", block=False)
     if available_streams:
+      # G8 wide preview is 2328x1312. Both model warps expect the ROAD
+      # buffer layout (2016x1136), so keep the main-only inference path.
+      if rear_preview_enabled():
+        if VisionStreamType.VISION_STREAM_ROAD not in available_streams:
+          time.sleep(0.1)
+          continue
+        available_streams = {VisionStreamType.VISION_STREAM_ROAD}
       use_extra_client = VisionStreamType.VISION_STREAM_WIDE_ROAD in available_streams and VisionStreamType.VISION_STREAM_ROAD in available_streams
       main_wide_camera = VisionStreamType.VISION_STREAM_ROAD not in available_streams
       break

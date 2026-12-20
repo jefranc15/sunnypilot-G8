@@ -9,6 +9,7 @@ from cereal import car, log, custom
 from msgq.visionipc import VisionIpcClient, VisionStreamType
 
 
+from openpilot.common.g8_camera import driver_camera_disabled_on_bench, rear_preview_enabled
 from openpilot.common.params import Params
 from openpilot.common.realtime import config_realtime_process, Priority, Ratekeeper, DT_CTRL
 from openpilot.common.swaglog import cloudlog
@@ -93,6 +94,12 @@ class SelfdriveD(CruiseHelper):
     self.car_state_sock = messaging.sub_sock('carState', timeout=20)
 
     ignore = self.sensor_packets + self.gps_packets + ['alertDebug', 'lateralManeuverPlan'] + ['modelDataV2SP']
+    # Keep all real-vehicle camera checks. On the disconnected bench the
+    # driver sensor is explicitly disabled and has no monitoring publisher.
+    self.g8_rear_preview = rear_preview_enabled()
+    if driver_camera_disabled_on_bench():
+      self.camera_packets.remove("driverCameraState")
+      ignore.append("driverMonitoringState")
     if SIMULATION:
       ignore += ['driverCameraState', 'managerState']
     if REPLAY:
@@ -511,10 +518,10 @@ class SelfdriveD(CruiseHelper):
       timed_out = self.sm.frame * DT_CTRL > 6.
       if all_valid or timed_out or (SIMULATION and not REPLAY):
         available_streams = VisionIpcClient.available_streams("camerad", block=False)
-        if VisionStreamType.VISION_STREAM_ROAD not in available_streams:
+        if not self.g8_rear_preview and VisionStreamType.VISION_STREAM_ROAD not in available_streams:
           self.sm.ignore_alive.append('roadCameraState')
           self.sm.ignore_valid.append('roadCameraState')
-        if VisionStreamType.VISION_STREAM_WIDE_ROAD not in available_streams:
+        if not self.g8_rear_preview and VisionStreamType.VISION_STREAM_WIDE_ROAD not in available_streams:
           self.sm.ignore_alive.append('wideRoadCameraState')
           self.sm.ignore_valid.append('wideRoadCameraState')
 

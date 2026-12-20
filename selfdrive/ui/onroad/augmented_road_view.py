@@ -11,6 +11,7 @@ from openpilot.selfdrive.ui.onroad.hud_renderer import HudRenderer
 from openpilot.selfdrive.ui.onroad.model_renderer import ModelRenderer
 from openpilot.selfdrive.ui.onroad.cameraview import CameraView
 from openpilot.system.ui.lib.application import gui_app
+from openpilot.common.g8_camera import rear_preview_enabled
 from openpilot.common.transformations.camera import DEVICE_CAMERAS, DeviceCameraConfig, view_frame_from_device_frame
 from openpilot.common.transformations.orientation import rot_from_euler
 
@@ -53,6 +54,7 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     self._cached_matrix: np.ndarray | None = None
     self._content_rect = rl.Rectangle()
 
+    self.g8_rear_preview = rear_preview_enabled()
     self.model_renderer = ModelRenderer()
     self._hud_renderer = HudRenderer()
     self.alert_renderer = AlertRenderer()
@@ -98,7 +100,9 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     super()._render(rect)
 
     # Draw all UI overlays
-    self.model_renderer.render(self._content_rect)
+    # No calibrated IMX351 projection yet. Never draw the main path over wide video.
+    if not (self.g8_rear_preview and self.stream_type == WIDE_CAM):
+      self.model_renderer.render(self._content_rect)
     AugmentedRoadViewSP.update_fade_out_bottom_overlay(self, self._content_rect)
     self._hud_renderer.render(self._content_rect)
     self.alert_renderer.render(self._content_rect)
@@ -122,16 +126,13 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     pass
 
   def _draw_border(self, rect: rl.Rectangle):
-    # LG G8 full-bleed onroad camera: no comma-style 30 px black frame.
-    if os.path.isdir("/opt/lg-android/vendor"):
-      return
-
-    rl.draw_rectangle_lines_ex(rect, UI_BORDER_SIZE, rl.BLACK)
-    border_roundness = 0.12
-    border_color = BORDER_COLORS.get(ui_state.status, BORDER_COLORS[UIStatus.DISENGAGED])
-    border_rect = rl.Rectangle(rect.x + UI_BORDER_SIZE, rect.y + UI_BORDER_SIZE,
-                               rect.width - 2 * UI_BORDER_SIZE, rect.height - 2 * UI_BORDER_SIZE)
-    rl.draw_rectangle_rounded_lines_ex(border_rect, border_roundness, 10, UI_BORDER_SIZE, border_color)
+    g8 = os.path.isdir("/opt/lg-android/vendor")
+    size = 8 if g8 else UI_BORDER_SIZE
+    if not g8:
+      rl.draw_rectangle_lines_ex(rect, size, rl.BLACK)
+    color = BORDER_COLORS.get(ui_state.status, BORDER_COLORS[UIStatus.DISENGAGED])
+    border_rect = rl.Rectangle(rect.x + size / 2, rect.y + size / 2, rect.width - size, rect.height - size)
+    rl.draw_rectangle_rounded_lines_ex(border_rect, 0.12, 10, size, color)
 
   def _switch_stream_if_needed(self, sm):
     if sm['selfdriveState'].experimentalMode and WIDE_CAM in self.available_streams:
@@ -173,6 +174,9 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
       self.view_from_wide_calib = view_frame_from_device_frame @ wide_from_device @ device_from_calib
 
   def _calc_frame_matrix(self, rect: rl.Rectangle) -> np.ndarray:
+    if self.g8_rear_preview and self.stream_type == WIDE_CAM:
+      return CameraView._calc_frame_matrix(self, rect)
+
     # G8_CAMERA_UI_BIG_TEST: aspect-fit the raw LG road stream for the
     # controlled offroad display test. Do not apply comma camera intrinsics.
     if not ui_state.started and os.path.exists("/data/G8_CAMERA_UI_TEST"):

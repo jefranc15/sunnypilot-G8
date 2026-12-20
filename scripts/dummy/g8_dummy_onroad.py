@@ -197,16 +197,30 @@ def apply_g8_ui_fixes() -> None:
   print("Restart g8-openpilot.service when ready for the UI changes to take effect.")
 
 
-def start() -> None:
+def start(*, rear_publisher: Path | None = None, speed_kph: float = 15.) -> None:
   require_g8()
-  if not PUB.is_file():
-    raise SystemExit(f"Missing dummy publisher: {PUB}")
+  publisher = PUB if rear_publisher is None else rear_publisher.resolve()
+  if not publisher.is_file():
+    raise SystemExit(f"Missing dummy publisher: {publisher}")
+
+  dropin = DROPIN_TEXT
+  speed_args = []
+  if rear_publisher is not None:
+    if Path("/run/g8-dummy-set").exists():
+      raise SystemExit("Refusing to start with a pending SET request")
+    if publisher.name != "g8_r7_bench.py" or not publisher.parent.name.startswith("g8-r7-bench-") or publisher.parent.parent != Path("/data"):
+      raise SystemExit("Expected the existing /data/g8-r7-bench-*/g8_r7_bench.py")
+    if not 0 <= speed_kph <= 100:
+      raise SystemExit("Bench speed must be between 0 and 100 km/h")
+    dropin += "Environment=G8_REAR_PREVIEW=1\n"
+    speed_args = [f"--setenv=G8_DUMMY_SPEED_MS={speed_kph / 3.6}"]
 
   p = params()
   save_alpha_state_once(p)
-  p.put_bool("AlphaLongitudinalEnabled", True, block=True)
+  if rear_publisher is None:
+    p.put_bool("AlphaLongitudinalEnabled", True, block=True)
 
-  write_root_file(DROPIN, DROPIN_TEXT)
+  write_root_file(DROPIN, dropin)
   sudo("systemctl", "daemon-reload")
 
   stop_publishers()
@@ -222,8 +236,9 @@ def start() -> None:
     "--setenv=PYTHONPATH=/data/openpilot",
     "--setenv=PYTHONUNBUFFERED=1",
     f"--setenv=PATH={RUN_PATH}",
+    *speed_args,
     PYTHON,
-    str(PUB),
+    str(publisher),
   )
 
   sudo("systemctl", "restart", OPENPILOT_UNIT)
@@ -267,10 +282,12 @@ def status() -> None:
 def main() -> None:
   parser = argparse.ArgumentParser(description="LG G8 dummy-onroad controller (bench/UI testing only)")
   parser.add_argument("action", choices=("start", "stop", "status", "apply-fixes"))
+  parser.add_argument("--rear-publisher", type=Path, help="Use the verified R7 dummy publisher and preview both rear cameras")
+  parser.add_argument("--speed-kph", type=float, default=15., help="R7 rear preview speed, default 15")
   args = parser.parse_args()
 
   if args.action == "start":
-    start()
+    start(rear_publisher=args.rear_publisher, speed_kph=args.speed_kph)
   elif args.action == "stop":
     stop()
   elif args.action == "apply-fixes":
