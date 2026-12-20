@@ -1818,11 +1818,12 @@ bool SpectraCamera::openSensor() {
       fflush(stderr);
       auto *wide = new IMX351G8;
       if (G8_REAR_PREVIEW) {
-        // Same pixel clock and line length. Scale the 30.03 Hz donor mode
-        // from 2680 to 4020 lines for ~20 Hz. Keep the original exposure cap.
+        // R9.1 measured ROAD 49.98580 ms and WIDE 49.93981 ms at 4020 lines.
+        // Round 4020 * ROAD / WIDE to the nearest line. Keep the original exposure cap.
+        constexpr uint16_t wide_frame_lines = 4024;
         for (auto &reg : wide->init_reg_array) {
-          if (reg.reg_addr == 0x0340) reg.reg_data = 0x0f;
-          if (reg.reg_addr == 0x0341) reg.reg_data = 0xb4;
+          if (reg.reg_addr == 0x0340) reg.reg_data = wide_frame_lines >> 8;
+          if (reg.reg_addr == 0x0341) reg.reg_data = wide_frame_lines & 0xff;
         }
       }
       if (!init_sensor_lambda(wide)) {
