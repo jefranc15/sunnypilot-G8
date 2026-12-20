@@ -1147,6 +1147,7 @@ struct LongitudinalPlan @0xe00b5b3eba12876c {
   hasLead @7 :Bool;
   fcw @8 :Bool;
   longitudinalPlanSource @15 :LongitudinalPlanSource;
+  dngaContext @40 :Car.CarControl.DngaContext;
   processingDelay @29 :Float32;
 
   # desired speed/accel/jerk over next 2.5s

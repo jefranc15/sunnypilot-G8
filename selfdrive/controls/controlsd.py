@@ -11,6 +11,7 @@ from openpilot.common.swaglog import cloudlog
 
 from opendbc.car.car_helpers import interfaces
 from opendbc.car.vehicle_model import VehicleModel
+from openpilot.selfdrive.controls.lib.dnga_snapshot import attach_plan
 from openpilot.selfdrive.controls.lib.drive_helpers import clip_curvature
 from openpilot.selfdrive.controls.lib.latcontrol import LatControl
 from openpilot.selfdrive.controls.lib.latcontrol_pid import LatControlPID
@@ -265,6 +266,8 @@ class Controls(ControlsExt):
     elif lat_tuning == 'torque':
       cs.lateralControlState.torqueState = lac_log
 
+    if self.CP.brand == "dnga" and CS.canValid:
+      attach_plan(CC, self.sm, cs, dat.logMonoTime)
     self.pm.send('controlsState', dat)
 
     # carControl
