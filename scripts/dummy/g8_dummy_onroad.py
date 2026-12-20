@@ -197,12 +197,14 @@ def apply_g8_ui_fixes() -> None:
   print("Restart g8-openpilot.service when ready for the UI changes to take effect.")
 
 
-def start(*, rear_publisher: Path | None = None, speed_kph: float = 15.) -> None:
+def start(*, rear_publisher: Path | None = None, speed_kph: float = 15., wide_sync: bool = False) -> None:
   require_g8()
   publisher = PUB if rear_publisher is None else rear_publisher.resolve()
   if not publisher.is_file():
     raise SystemExit(f"Missing dummy publisher: {publisher}")
 
+  if wide_sync and rear_publisher is None:
+    raise SystemExit("WIDE sync requires the disconnected rear bench")
   dropin = DROPIN_TEXT
   speed_args = []
   if rear_publisher is not None:
@@ -213,6 +215,8 @@ def start(*, rear_publisher: Path | None = None, speed_kph: float = 15.) -> None
     if not 0 <= speed_kph <= 100:
       raise SystemExit("Bench speed must be between 0 and 100 km/h")
     dropin += "Environment=G8_REAR_PREVIEW=1\n"
+    if wide_sync:
+      dropin += "Environment=G8_WIDE_SYNC=1\n"
     speed_args = [f"--setenv=G8_DUMMY_SPEED_MS={speed_kph / 3.6}"]
 
   p = params()
@@ -220,6 +224,11 @@ def start(*, rear_publisher: Path | None = None, speed_kph: float = 15.) -> None
   if rear_publisher is None:
     p.put_bool("AlphaLongitudinalEnabled", True, block=True)
 
+  sync_status = str(STATE_DIR / "wide-sync")
+  if wide_sync:
+    sudo("install", "-m", "0644", "-o", "comma", "/dev/null", sync_status)
+  else:
+    sudo("rm", "-f", sync_status)
   write_root_file(DROPIN, dropin)
   sudo("systemctl", "daemon-reload")
 
@@ -302,10 +311,11 @@ def main() -> None:
   parser.add_argument("action", choices=("start", "stop", "status", "apply-fixes", "green"))
   parser.add_argument("--rear-publisher", type=Path, help="Use the verified R7 dummy publisher and preview both rear cameras")
   parser.add_argument("--speed-kph", type=float, default=15., help="R7 rear preview speed, default 15")
+  parser.add_argument("--wide-sync", action="store_true", help="Probe and track IMX351 frame timing on the rear bench")
   args = parser.parse_args()
 
   if args.action == "start":
-    start(rear_publisher=args.rear_publisher, speed_kph=args.speed_kph)
+    start(rear_publisher=args.rear_publisher, speed_kph=args.speed_kph, wide_sync=args.wide_sync)
   elif args.action == "green":
     preview_border()
   elif args.action == "stop":

@@ -1,4 +1,5 @@
 #include <cstdio>
+#include "system/camerad/cameras/g8_wide_sync.h"
 #include "system/camerad/cameras/camera_common.h"
 #include "system/camerad/cameras/spectra.h"
 
@@ -24,6 +25,12 @@ const bool env_debug_frames = getenv("DEBUG_FRAMES") != nullptr;
 const bool env_log_raw_frames = getenv("LOG_RAW_FRAMES") != nullptr;
 const bool env_ctrl_exp_from_params = getenv("CTRL_EXP_FROM_PARAMS") != nullptr;
 
+
+// Updated serially by the single camerad event loop.
+static const bool g8_sync_enabled = G8_REAR_PREVIEW && getenv("G8_WIDE_SYNC") &&
+                                    std::string_view(getenv("G8_WIDE_SYNC")) == "1";
+static int64_t g8_road_sof = 0;
+static G8WideSync g8_sync;
 
 class CameraState {
 public:
@@ -371,6 +378,25 @@ void CameraState::set_camera_exposure(float grey_frac) {
   // LOGE("ae - camera %d, cur_t %.5f, sof %.5f, dt %.5f", camera.cc.camera_num, 1e-9 * nanos_since_boot(), 1e-9 * camera.buf.cur_frame_data.timestamp_sof, 1e-9 * (nanos_since_boot() - camera.buf.cur_frame_data.timestamp_sof));
 
   auto exp_reg_array = sensor->getExposureRegisters(exposure_time, new_exp_g, dc_gain_enabled);
+  if (g8_sync_enabled && g8_imx351_auto_ae && camera.cc.stream_type == VISION_STREAM_WIDE_ROAD) {
+    const auto before = g8_sync.stage;
+    const int lines = g8_sync.update(g8_road_sof, camera.buf.cur_frame_data.timestamp_sof);
+    if (lines) {
+      exp_reg_array.push_back({0x0341, static_cast<uint32_t>(lines & 0xff)});
+    }
+    if (before != g8_sync.stage || camera.buf.cur_frame_data.frame_id % 200 == 0) {
+      constexpr const char *stages[] = {"baseline", "short", "restore", "tracking", "fallback"};
+      char report[200];
+      snprintf(report, sizeof(report), "G8_WIDE_SYNC stage=%s requested=%d phase_us=%lld periods_ns=%lld,%lld,%lld\n",
+               stages[static_cast<int>(g8_sync.stage)], g8_sync.lines, (long long)(g8_sync.phase_ns / 1000),
+               (long long)g8_sync.periods[0], (long long)g8_sync.periods[1], (long long)g8_sync.periods[2]);
+      fputs(report, stderr);
+      if (FILE *status = fopen("/run/g8-dummy-onroad/wide-sync", "w")) {
+        fputs(report, status);
+        fclose(status);
+      }
+    }
+  }
   if (g8_imx520_auto_ae) {
     fprintf(stderr,
             "G8_IMX520_AUTO_AE_V1 STEP frame=%u measured=%.6f target=%.6f desired_ev=%.3f exposure=%d gain_idx=%d gain=%.6f regs=%zu\n",
@@ -525,6 +551,7 @@ void CameraState::sendState() {
   MessageBuilder msg;
   auto framed = (msg.initEvent().*camera.cc.init_camera_state)();
   const FrameMetadata &meta = camera.buf.cur_frame_data;
+  if (g8_sync_enabled && camera.cc.stream_type == VISION_STREAM_ROAD) g8_road_sof = meta.timestamp_sof;
   framed.setFrameId(meta.frame_id);
   framed.setRequestId(meta.request_id);
   framed.setTimestampEof(meta.timestamp_eof);

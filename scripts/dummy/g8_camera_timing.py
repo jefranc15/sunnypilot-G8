@@ -1,6 +1,7 @@
 """Read-only R9.1 camera timing diagnostic. Positive skew means WIDE starts later."""
 import argparse
 import time
+from pathlib import Path
 
 import numpy as np
 
@@ -50,6 +51,10 @@ def main():
       m = sm["modelV2"]
       pairs.append((m.frameId, m.frameIdExtra))
 
+  status = Path("/run/g8-dummy-onroad/wide-sync")
+  if status.exists():
+    print("Last sync report:", status.read_text().strip() or "unavailable",
+          f"(age {time.time() - status.stat().st_mtime:.1f}s)")
   print(f"Valid frames ROAD={len(road)} WIDE={len(wide)} model={len(pairs)}")
   if min(len(road), len(wide)) < 2:
     raise SystemExit("Both cameras must be publishing valid timestamps")
@@ -65,6 +70,16 @@ def main():
   for label, values in (("Model", abs(signed)), ("Nearest recorded WIDE (offline)", nearest)):
     print(f"{label} absolute ms median={np.median(values):.3f} p95={np.percentile(values, 95):.3f} "
           f"max={max(values):.3f} above 10 ms={np.count_nonzero(values > 10)}/{len(values)}")
+
+  if args.seconds >= 120:
+    cutoff = max(road.values()) - 120_000_000_000
+    tail = [(r, w) for r, w in pairs if road.get(r, -1) >= cutoff and w in wide]
+    if tail:
+      skew = np.abs([(wide[w] - road[r]) / 1e6 for r, w in tail])
+      print(f"Final 120s matched pairs={len(tail)} median={np.median(skew):.3f} ms "
+            f"p95={np.percentile(skew, 95):.3f} ms above 10 ms={np.count_nonzero(skew > 10)}")
+    else:
+      print("No matched frames in final 120s")
 
 
 if __name__ == "__main__":
