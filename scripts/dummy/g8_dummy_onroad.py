@@ -279,15 +279,35 @@ def status() -> None:
   print(f"G8_DUMMY_ALLOW_ONROAD={'1' if DROPIN.exists() else '0'}")
 
 
+def preview_border() -> None:
+  require_g8()
+  sys.path.insert(0, str(OP))
+  from openpilot.common.g8_camera import BORDER_REQUEST, PREVIEW_SECONDS
+
+  if unit_state(CURRENT_UNIT) != "active" or not DROPIN.exists() or not STATE_DIR.is_dir():
+    raise SystemExit("Start the disconnected rear-camera bench first")
+  pid = sudo("systemctl", "show", OPENPILOT_UNIT, "-p", "MainPID", "--value", capture=True).stdout.strip()
+  if not pid.isdigit() or int(pid) == 0:
+    raise SystemExit("Manager is not running")
+  env = sudo("cat", f"/proc/{pid}/environ", capture=True).stdout.split(chr(0))
+  required = {"NOBOARD=1", "G8_AGNOS=1", "G8_REAR_PREVIEW=1", "DISABLE_DRIVER=1", "G8_DUMMY_ALLOW_ONROAD=1"}
+  if not required.issubset(env):
+    raise SystemExit("Manager is not in the disconnected rear-camera bench")
+  write_root_file(BORDER_REQUEST, str(time.monotonic()))
+  print(f"Green preview requested for {PREVIEW_SECONDS}s while disengaged. No SET or control command sent.")
+
+
 def main() -> None:
   parser = argparse.ArgumentParser(description="LG G8 dummy-onroad controller (bench/UI testing only)")
-  parser.add_argument("action", choices=("start", "stop", "status", "apply-fixes"))
+  parser.add_argument("action", choices=("start", "stop", "status", "apply-fixes", "green"))
   parser.add_argument("--rear-publisher", type=Path, help="Use the verified R7 dummy publisher and preview both rear cameras")
   parser.add_argument("--speed-kph", type=float, default=15., help="R7 rear preview speed, default 15")
   args = parser.parse_args()
 
   if args.action == "start":
     start(rear_publisher=args.rear_publisher, speed_kph=args.speed_kph)
+  elif args.action == "green":
+    preview_border()
   elif args.action == "stop":
     stop()
   elif args.action == "apply-fixes":

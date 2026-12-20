@@ -1,5 +1,7 @@
 """Camera selection for the disconnected LG G8 bench."""
 import os
+import time
+from pathlib import Path
 
 import numpy as np
 
@@ -28,3 +30,19 @@ def driver_camera_disabled_on_bench() -> bool:
 def rear_preview_enabled() -> bool:
   return (driver_camera_disabled_on_bench() and os.getenv("G8_REAR_PREVIEW") == "1" and
           "DISABLE_ROAD" not in os.environ and "DISABLE_WIDE_ROAD" not in os.environ)
+
+
+BORDER_REQUEST = Path("/run/g8-dummy-onroad/green-preview")
+PREVIEW_SECONDS = 10
+
+
+def green_preview_active() -> bool:
+  """Read only from the disconnected preview UI. Never change engagement."""
+  if not rear_preview_enabled():
+    return False
+  try:
+    with BORDER_REQUEST.open() as handle:
+      start = float(handle.read(64))
+    return 0 <= time.monotonic() - start < PREVIEW_SECONDS
+  except (OSError, ValueError):
+    return False

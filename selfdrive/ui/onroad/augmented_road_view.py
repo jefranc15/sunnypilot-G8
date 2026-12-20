@@ -11,7 +11,7 @@ from openpilot.selfdrive.ui.onroad.hud_renderer import HudRenderer
 from openpilot.selfdrive.ui.onroad.model_renderer import ModelRenderer
 from openpilot.selfdrive.ui.onroad.cameraview import CameraView
 from openpilot.system.ui.lib.application import gui_app
-from openpilot.common.g8_camera import G8_SIZE, G8_WIDE_FOCAL, rear_preview_enabled, wide_from_calib
+from openpilot.common.g8_camera import G8_SIZE, G8_WIDE_FOCAL, green_preview_active, rear_preview_enabled, wide_from_calib
 from openpilot.common.transformations.camera import CameraConfig, DEVICE_CAMERAS, DeviceCameraConfig, view_frame_from_device_frame
 from openpilot.common.transformations.orientation import rot_from_euler
 
@@ -131,6 +131,10 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     if not g8:
       rl.draw_rectangle_lines_ex(rect, size, rl.BLACK)
     color = BORDER_COLORS.get(ui_state.status, BORDER_COLORS[UIStatus.DISENGAGED])
+    preview = (g8 and self.g8_rear_preview and ui_state.status == UIStatus.DISENGAGED and green_preview_active())
+    if preview:
+      color = BORDER_COLORS[UIStatus.ENGAGED]
+      rl.draw_text("BORDER TEST - DISENGAGED", int(rect.x + 24), int(rect.y + 24), 24, rl.WHITE)
     border_rect = rl.Rectangle(rect.x + size / 2, rect.y + size / 2, rect.width - size, rect.height - size)
     rl.draw_rectangle_rounded_lines_ex(border_rect, 0.12, 10, size, color)
 
