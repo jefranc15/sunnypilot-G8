@@ -11,11 +11,12 @@ from cereal.messaging import PubMaster, SubMaster
 from msgq.visionipc import VisionIpcClient, VisionStreamType, VisionBuf
 from opendbc.car.car_helpers import get_demo_car_params
 from openpilot.common.swaglog import cloudlog
-from openpilot.common.g8_camera import rear_preview_enabled
+from openpilot.common.g8_camera import G8_SIZE, G8_WIDE_FOCAL, rear_preview_enabled, wide_from_calib
 from openpilot.common.params import Params
 from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.common.realtime import config_realtime_process, DT_MDL
-from openpilot.common.transformations.camera import DEVICE_CAMERAS
+from openpilot.common.transformations.camera import CameraConfig, DEVICE_CAMERAS
+from openpilot.common.transformations.orientation import euler_from_rot, rot_from_euler
 from openpilot.system.camerad.cameras.nv12_info import get_nv12_info
 from openpilot.common.transformations.model import get_warp_matrix
 from openpilot.selfdrive.controls.lib.desire_helper import DesireHelper
@@ -166,17 +167,14 @@ def main(demo=False):
     # also need to move the aux USB interrupts for good timings
     config_realtime_process(7, 54)
 
+  dual_g8 = rear_preview_enabled()
   # visionipc clients
   while True:
     available_streams = VisionIpcClient.available_streams("camerad", block=False)
     if available_streams:
-      # G8 wide preview is 2328x1312. Both model warps expect the ROAD
-      # buffer layout (2016x1136), so keep the main-only inference path.
-      if rear_preview_enabled():
-        if VisionStreamType.VISION_STREAM_ROAD not in available_streams:
-          time.sleep(0.1)
-          continue
-        available_streams = {VisionStreamType.VISION_STREAM_ROAD}
+      if dual_g8 and not {VisionStreamType.VISION_STREAM_ROAD, VisionStreamType.VISION_STREAM_WIDE_ROAD}.issubset(available_streams):
+        time.sleep(0.1)
+        continue
       use_extra_client = VisionStreamType.VISION_STREAM_WIDE_ROAD in available_streams and VisionStreamType.VISION_STREAM_ROAD in available_streams
       main_wide_camera = VisionStreamType.VISION_STREAM_ROAD not in available_streams
       break
@@ -195,6 +193,12 @@ def main(demo=False):
   cloudlog.warning(f"connected main cam with buffer size: {vipc_client_main.buffer_len} ({vipc_client_main.width} x {vipc_client_main.height})")
   if use_extra_client:
     cloudlog.warning(f"connected extra cam with buffer size: {vipc_client_extra.buffer_len} ({vipc_client_extra.width} x {vipc_client_extra.height})")
+
+  if dual_g8:
+    for client in (vipc_client_main, vipc_client_extra):
+      if (client.width, client.height) != G8_SIZE or client.buffer_len < get_nv12_info(*G8_SIZE)[3]:
+        raise RuntimeError(f"Unexpected G8 NV12 buffer {client.width}x{client.height}, {client.buffer_len} bytes")
+    wide_intrinsics = CameraConfig(*G8_SIZE, G8_WIDE_FOCAL).intrinsics
 
   st = time.monotonic()
   cloudlog.warning("loading model")
@@ -279,7 +283,11 @@ def main(demo=False):
       device_from_calib_euler = np.array(sm["liveCalibration"].rpyCalib, dtype=np.float32)
       dc = DEVICE_CAMERAS[(str(sm['deviceState'].deviceType), str(sm['roadCameraState'].sensor))]
       model_transform_main = get_warp_matrix(device_from_calib_euler, dc.ecam.intrinsics if main_wide_camera else dc.fcam.intrinsics, False).astype(np.float32)
-      model_transform_extra = get_warp_matrix(device_from_calib_euler, dc.ecam.intrinsics, True).astype(np.float32)
+      if dual_g8:
+        wide_euler = euler_from_rot(wide_from_calib(rot_from_euler(device_from_calib_euler)))
+        model_transform_extra = get_warp_matrix(wide_euler, wide_intrinsics, True).astype(np.float32)
+      else:
+        model_transform_extra = get_warp_matrix(device_from_calib_euler, dc.ecam.intrinsics, True).astype(np.float32)
       live_calib_seen = True
 
     traffic_convention = np.zeros(2)

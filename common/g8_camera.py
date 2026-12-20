@@ -1,6 +1,23 @@
 """Camera selection for the disconnected LG G8 bench."""
 import os
 
+import numpy as np
+
+
+G8_SIZE = (2016, 1136)
+G8_WIDE_FOCAL = 960.4002617
+
+# Fixed G8 checkerboard rotation in device axes, applied after main calibration.
+G8_WIDE_FROM_MAIN_DEVICE = np.array([
+  [0.9998241445177859, -0.010879363566647414, -0.015274799103824777],
+  [0.010868295912057591, 0.9999406123647772, -0.0008073955179051096],
+  [0.015282675919008872, 0.0006412424963193366, 0.9998830074687816],
+], dtype=np.float64)
+
+
+def wide_from_calib(device_from_calib):
+  return G8_WIDE_FROM_MAIN_DEVICE @ device_from_calib
+
 
 def driver_camera_disabled_on_bench() -> bool:
   return os.path.isfile("/G8") and all(os.getenv(key) == "1" for key in (

@@ -11,8 +11,8 @@ from openpilot.selfdrive.ui.onroad.hud_renderer import HudRenderer
 from openpilot.selfdrive.ui.onroad.model_renderer import ModelRenderer
 from openpilot.selfdrive.ui.onroad.cameraview import CameraView
 from openpilot.system.ui.lib.application import gui_app
-from openpilot.common.g8_camera import rear_preview_enabled
-from openpilot.common.transformations.camera import DEVICE_CAMERAS, DeviceCameraConfig, view_frame_from_device_frame
+from openpilot.common.g8_camera import G8_SIZE, G8_WIDE_FOCAL, rear_preview_enabled, wide_from_calib
+from openpilot.common.transformations.camera import CameraConfig, DEVICE_CAMERAS, DeviceCameraConfig, view_frame_from_device_frame
 from openpilot.common.transformations.orientation import rot_from_euler
 
 if gui_app.sunnypilot_ui():
@@ -55,6 +55,7 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     self._content_rect = rl.Rectangle()
 
     self.g8_rear_preview = rear_preview_enabled()
+    self.g8_wide_ready = False
     self.model_renderer = ModelRenderer()
     self._hud_renderer = HudRenderer()
     self.alert_renderer = AlertRenderer()
@@ -100,8 +101,7 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     super()._render(rect)
 
     # Draw all UI overlays
-    # No calibrated IMX351 projection yet. Never draw the main path over wide video.
-    if not (self.g8_rear_preview and self.stream_type == WIDE_CAM):
+    if not (self.g8_rear_preview and self.stream_type == WIDE_CAM and not self.g8_wide_ready):
       self.model_renderer.render(self._content_rect)
     AugmentedRoadViewSP.update_fade_out_bottom_overlay(self, self._content_rect)
     self._hud_renderer.render(self._content_rect)
@@ -156,12 +156,15 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     if not self.device_camera and sm.seen['roadCameraState'] and sm.seen['deviceState']:
       self.device_camera = DEVICE_CAMERAS[(str(sm['deviceState'].deviceType), str(sm['roadCameraState'].sensor))]
 
+    if self.g8_rear_preview and (not sm.alive["liveCalibration"] or not sm.valid["liveCalibration"]):
+      self.g8_wide_ready = False
     # Check if live calibration data is available and valid
     if not (sm.updated["liveCalibration"] and sm.valid['liveCalibration']):
       return
 
     calib = sm['liveCalibration']
     if len(calib.rpyCalib) != 3 or calib.calStatus != CALIBRATED:
+      self.g8_wide_ready = False
       return
 
     # Update view_from_calib matrix
@@ -169,12 +172,15 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     self.view_from_calib = view_frame_from_device_frame @ device_from_calib
 
     # Update wide calibration if available
-    if hasattr(calib, 'wideFromDeviceEuler') and len(calib.wideFromDeviceEuler) == 3:
+    if self.g8_rear_preview:
+      self.view_from_wide_calib = view_frame_from_device_frame @ wide_from_calib(device_from_calib)
+      self.g8_wide_ready = True
+    elif hasattr(calib, 'wideFromDeviceEuler') and len(calib.wideFromDeviceEuler) == 3:
       wide_from_device = rot_from_euler(calib.wideFromDeviceEuler)
       self.view_from_wide_calib = view_frame_from_device_frame @ wide_from_device @ device_from_calib
 
   def _calc_frame_matrix(self, rect: rl.Rectangle) -> np.ndarray:
-    if self.g8_rear_preview and self.stream_type == WIDE_CAM:
+    if self.g8_rear_preview and self.stream_type == WIDE_CAM and not self.g8_wide_ready:
       return CameraView._calc_frame_matrix(self, rect)
 
     # G8_CAMERA_UI_BIG_TEST: aspect-fit the raw LG road stream for the
@@ -196,6 +202,8 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     device_camera = self.device_camera or DEFAULT_DEVICE_CAMERA
     is_wide_camera = self.stream_type == WIDE_CAM
     intrinsic = device_camera.ecam.intrinsics if is_wide_camera else device_camera.fcam.intrinsics
+    if self.g8_rear_preview and is_wide_camera:
+      intrinsic = CameraConfig(*G8_SIZE, G8_WIDE_FOCAL).intrinsics
     calibration = self.view_from_wide_calib if is_wide_camera else self.view_from_calib
     zoom = 2.0 if is_wide_camera else 1.1
 

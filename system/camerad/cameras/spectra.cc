@@ -330,6 +330,13 @@ void SpectraCamera::camera_open(VisionIpcServer *v) {
   buf.out_img_width = sensor->frame_width / sensor->out_scale;
   buf.out_img_height = (sensor->hdr_offset > 0 ? (sensor->frame_height - sensor->hdr_offset) / 2 : sensor->frame_height) / sensor->out_scale;
 
+  // Match the original IMX351 processed output before computing NV12
+  // layout. The sensor, CSI input and exposure limits remain native.
+  if (G8_REAR_PREVIEW && cc.stream_type == VISION_STREAM_WIDE_ROAD) {
+    buf.out_img_width = 2016;
+    buf.out_img_height = 1136;
+  }
+
   // size is driven by all the HW that handles frames,
   // the video encoder has certain alignment requirements in this case
   std::tie(stride, y_height, uv_height, yuv_size) = get_nv12_info(buf.out_img_width, buf.out_img_height);

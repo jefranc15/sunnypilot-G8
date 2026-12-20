@@ -13,6 +13,13 @@ def main():
   driver = VisionStreamType.VISION_STREAM_DRIVER in streams
   print(f"VisionIPC ROAD={road} WIDE={wide} DRIVER={driver}")
 
+  for name in ("ROAD", "WIDE_ROAD"):
+    client = VisionIpcClient("camerad", getattr(VisionStreamType, "VISION_STREAM_" + name), True)
+    if not client.connect(False):
+      raise SystemExit(f"Missing {name} client")
+    print(f"{name}: {client.width}x{client.height}, {client.buffer_len} bytes")
+    if (client.width, client.height) != (2016, 1136):
+      raise SystemExit(f"Unexpected {name} dimensions")
   # A sixteenth carState reader can evict all existing readers on this G8.
   services = ["roadCameraState", "wideRoadCameraState", "modelV2", "selfdriveState",
               "radarState", "longitudinalPlan"]
