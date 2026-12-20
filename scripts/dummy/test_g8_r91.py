@@ -11,7 +11,8 @@ from scripts.dummy.g8_camera_timing import analyze
 
 class TestR91(unittest.TestCase):
   def test_preview(self):
-    with tempfile.TemporaryDirectory() as directory, patch.object(camera, "BORDER_REQUEST", Path(directory) / "preview"), \
+    with tempfile.TemporaryDirectory() as directory, patch.dict(camera.os.environ, {"NOBOARD": "1", "G8_DUMMY_ALLOW_ONROAD": "1"}), \
+         patch.object(camera, "BORDER_REQUEST", Path(directory) / "preview"), \
          patch.object(camera.time, "monotonic", return_value=100), patch.object(camera, "rear_preview_enabled") as bench:
       bench.return_value = True
       self.assertFalse(camera.green_preview_active())

@@ -2,8 +2,8 @@
 
 #include <cstdint>
 
-// Disconnected G8 only. Both SOFs come from the same camerad event loop.
-// Never adjust a published timestamp or select a different model frame.
+// LG G8 ROAD+WIDE synchronization. Both SOFs come from the same camerad
+// event loop. Never adjust a published timestamp or select a different model frame.
 class G8WideSync {
 public:
   enum class Stage { Baseline, Short, Restore, Tracking, Fallback };

@@ -4,13 +4,13 @@ from unittest.mock import patch
 
 import numpy as np
 
-from common.g8_camera import G8_SIZE, G8_WIDE_FOCAL, driver_camera_disabled_on_bench, rear_preview_enabled, wide_from_calib
+from common.g8_camera import G8_SIZE, G8_WIDE_FOCAL, driver_camera_disabled, driver_camera_disabled_on_bench, rear_preview_enabled, wide_from_calib
 
 
 class TestG8RearPreview(unittest.TestCase):
   def setUp(self):
     self.enterContext(patch.dict(os.environ, dict.fromkeys(
-      ("G8_AGNOS", "NOBOARD", "G8_DUMMY_ALLOW_ONROAD", "DISABLE_DRIVER", "G8_REAR_PREVIEW"), "1"), clear=True))
+      ("G8_AGNOS", "NOBOARD", "G8_DUMMY_ALLOW_ONROAD", "DISABLE_DRIVER", "G8_REAR_PREVIEW", "G8_WIDE_SYNC"), "1"), clear=True))
     self.marker = self.enterContext(patch("os.path.isfile", return_value=True))
 
   def test_wide_geometry(self):
@@ -24,22 +24,29 @@ class TestG8RearPreview(unittest.TestCase):
     np.testing.assert_allclose(wide_from_calib(turn), r @ turn)
 
   def test_disconnected(self):
+    self.assertTrue(driver_camera_disabled())
     self.assertTrue(driver_camera_disabled_on_bench())
     self.assertTrue(rear_preview_enabled())
     self.marker.return_value = False
-    self.assertFalse(driver_camera_disabled_on_bench())
+    self.assertFalse(driver_camera_disabled())
     self.assertFalse(rear_preview_enabled())
 
-  def test_driver_required_by_default(self):
-    for key in ("G8_AGNOS", "NOBOARD", "G8_DUMMY_ALLOW_ONROAD", "DISABLE_DRIVER"):
+  def test_live_configuration_does_not_require_dummy(self):
+    with patch.dict(os.environ, {"NOBOARD": "0", "G8_DUMMY_ALLOW_ONROAD": "0"}):
+      self.assertTrue(driver_camera_disabled())
+      self.assertTrue(driver_camera_disabled_on_bench())
+      self.assertTrue(rear_preview_enabled())
+
+  def test_driver_required_when_live_layout_disabled(self):
+    for key in ("G8_AGNOS", "DISABLE_DRIVER"):
       with self.subTest(key=key), patch.dict(os.environ, {key: "0"}):
-        self.assertFalse(driver_camera_disabled_on_bench())
+        self.assertFalse(driver_camera_disabled())
         self.assertFalse(rear_preview_enabled())
 
   def test_explicit_targets(self):
     for key in ("G8_CAMERA_TARGET_DRIVER", "G8_CAMERA_TARGET_WIDE"):
       with self.subTest(key=key), patch.dict(os.environ, {key: "1"}):
-        self.assertFalse(driver_camera_disabled_on_bench())
+        self.assertFalse(driver_camera_disabled())
         self.assertFalse(rear_preview_enabled())
 
   def test_no_preview(self):

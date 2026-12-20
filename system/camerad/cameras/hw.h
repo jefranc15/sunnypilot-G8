@@ -22,15 +22,16 @@ const bool G8_AGNOS_CAMERA = getenv("G8_AGNOS") != nullptr;
 const bool G8_WIDE_CAMERA_TEST = G8_AGNOS_CAMERA && getenv("G8_CAMERA_TARGET_WIDE") != nullptr;
 const bool G8_DRIVER_CAMERA_TEST = G8_AGNOS_CAMERA && getenv("G8_CAMERA_TARGET_DRIVER") != nullptr;
 
-// Bench mode must match common/g8_camera.py. Explicit single-sensor tests
-// keep their original mapping. Never open both DRIVER and WIDE on slot 2.
+// Production ROAD+WIDE mode must match common/g8_camera.py. Explicit
+// single-sensor tests keep their original mapping. Never open both DRIVER and
+// WIDE on slot 2. NOBOARD/dummy state is deliberately irrelevant here.
 static inline bool g8_rear_preview_enabled() {
   auto on = [](const char *key) {
     const char *value = getenv(key);
     return value && std::string_view(value) == "1";
   };
-  return on("G8_AGNOS") && on("NOBOARD") && on("G8_DUMMY_ALLOW_ONROAD") &&
-         on("G8_REAR_PREVIEW") && on("DISABLE_DRIVER") && !getenv("DISABLE_WIDE_ROAD") && !getenv("DISABLE_ROAD") &&
+  return on("G8_AGNOS") && on("G8_REAR_PREVIEW") && on("DISABLE_DRIVER") &&
+         !getenv("DISABLE_WIDE_ROAD") && !getenv("DISABLE_ROAD") &&
          !G8_WIDE_CAMERA_TEST && !G8_DRIVER_CAMERA_TEST && access("/G8", F_OK) == 0;
 }
 const bool G8_REAR_PREVIEW = g8_rear_preview_enabled();

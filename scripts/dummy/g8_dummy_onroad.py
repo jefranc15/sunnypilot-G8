@@ -214,9 +214,8 @@ def start(*, rear_publisher: Path | None = None, speed_kph: float = 15., wide_sy
       raise SystemExit("Expected the existing /data/g8-r7-bench-*/g8_r7_bench.py")
     if not 0 <= speed_kph <= 100:
       raise SystemExit("Bench speed must be between 0 and 100 km/h")
-    dropin += "Environment=G8_REAR_PREVIEW=1\n"
-    if wide_sync:
-      dropin += "Environment=G8_WIDE_SYNC=1\n"
+    # Camera layout/synchronization are production launch_g8.sh defaults.
+    # Dummy mode only supplies ignition/CAN and NOBOARD state.
     speed_args = [f"--setenv=G8_DUMMY_SPEED_MS={speed_kph / 3.6}"]
 
   p = params()
@@ -225,7 +224,9 @@ def start(*, rear_publisher: Path | None = None, speed_kph: float = 15., wide_sy
     p.put_bool("AlphaLongitudinalEnabled", True, block=True)
 
   sync_status = str(STATE_DIR / "wide-sync")
-  if wide_sync:
+  if rear_publisher is not None:
+    # camerad runs as comma; pre-create only the diagnostic sink. This does
+    # not enable synchronization, which comes from the normal G8 launcher.
     sudo("install", "-m", "0644", "-o", "comma", "/dev/null", sync_status)
   else:
     sudo("rm", "-f", sync_status)
@@ -311,7 +312,8 @@ def main() -> None:
   parser.add_argument("action", choices=("start", "stop", "status", "apply-fixes", "green"))
   parser.add_argument("--rear-publisher", type=Path, help="Use the verified R7 dummy publisher and preview both rear cameras")
   parser.add_argument("--speed-kph", type=float, default=15., help="R7 rear preview speed, default 15")
-  parser.add_argument("--wide-sync", action="store_true", help="Probe and track IMX351 frame timing on the rear bench")
+  parser.add_argument("--wide-sync", action="store_true",
+                      help="Compatibility flag; live G8 launcher already enables validated WIDE sync")
   args = parser.parse_args()
 
   if args.action == "start":

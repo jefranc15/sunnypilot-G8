@@ -1,4 +1,4 @@
-"""Camera selection for the disconnected LG G8 bench."""
+"""LG G8 production and disconnected-bench camera selection."""
 import os
 import time
 from pathlib import Path
@@ -21,14 +21,22 @@ def wide_from_calib(device_from_calib):
   return G8_WIDE_FROM_MAIN_DEVICE @ device_from_calib
 
 
+def driver_camera_disabled() -> bool:
+  """True for the normal G8 ROAD+WIDE layout, both live and on the dummy bench."""
+  return (os.path.isfile("/G8") and os.getenv("G8_AGNOS") == "1" and
+          os.getenv("DISABLE_DRIVER") == "1" and
+          "G8_CAMERA_TARGET_DRIVER" not in os.environ and
+          "G8_CAMERA_TARGET_WIDE" not in os.environ)
+
+
 def driver_camera_disabled_on_bench() -> bool:
-  return os.path.isfile("/G8") and all(os.getenv(key) == "1" for key in (
-    "G8_AGNOS", "NOBOARD", "G8_DUMMY_ALLOW_ONROAD", "DISABLE_DRIVER",
-  )) and "G8_CAMERA_TARGET_DRIVER" not in os.environ and "G8_CAMERA_TARGET_WIDE" not in os.environ
+  # Compatibility name retained for existing callers. The camera layout is
+  # now a production G8 setting rather than a NOBOARD/dummy-only exception.
+  return driver_camera_disabled()
 
 
 def rear_preview_enabled() -> bool:
-  return (driver_camera_disabled_on_bench() and os.getenv("G8_REAR_PREVIEW") == "1" and
+  return (driver_camera_disabled() and os.getenv("G8_REAR_PREVIEW") == "1" and
           "DISABLE_ROAD" not in os.environ and "DISABLE_WIDE_ROAD" not in os.environ)
 
 
@@ -37,8 +45,9 @@ PREVIEW_SECONDS = 10
 
 
 def green_preview_active() -> bool:
-  """Read only from the disconnected preview UI. Never change engagement."""
-  if not rear_preview_enabled():
+  """Preview the engaged border only on the disconnected dummy bench."""
+  if (not rear_preview_enabled() or os.getenv("NOBOARD") != "1" or
+      os.getenv("G8_DUMMY_ALLOW_ONROAD") != "1"):
     return False
   try:
     with BORDER_REQUEST.open() as handle:

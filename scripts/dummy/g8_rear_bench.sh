@@ -44,17 +44,18 @@ for key in ((2016, 1136), "run_policy"):
 print("G8 model warp and policy verified")
 PY
 sudo -v
-python3 "$launcher" start --rear-publisher "$publisher" --speed-kph "$speed" "${sync_args[@]}"
+# Do not pass camera-mode flags here: ROAD+WIDE and R9.3 synchronization
+# must come from the normal launch_g8.sh production environment.
+python3 "$launcher" start --rear-publisher "$publisher" --speed-kph "$speed"
 sleep 25
 systemctl is-active --quiet g8-dummy-onroad.service
 pid=$(systemctl show "$unit" -p MainPID --value)
-for setting in NOBOARD=1 DISABLE_DRIVER=1 G8_REAR_PREVIEW=1 G8_DUMMY_ALLOW_ONROAD=1 G8_AGNOS=1; do
-  sudo grep -zqx "$setting" "/proc/$pid/environ" || { echo "Missing $setting"; exit 1; }
+for setting in NOBOARD=1 DISABLE_DRIVER=1 G8_REAR_PREVIEW=1 G8_WIDE_SYNC=1 G8_DUMMY_ALLOW_ONROAD=1 G8_AGNOS=1; do
+  sudo grep -zqx "$setting" "/proc/$pid/environ" || { echo "Missing live G8 setting: $setting"; exit 1; }
 done
-if (( ${#sync_args[@]} )); then
-  sudo grep -zqx 'G8_WIDE_SYNC=1' "/proc/$pid/environ"
+if grep -Eq 'G8_REAR_PREVIEW|G8_WIDE_SYNC|DISABLE_DRIVER' /run/systemd/system/g8-openpilot.service.d/90-dummy-honda-e.conf; then
+  echo "REFUSING: dummy drop-in is injecting production camera settings"
+  exit 1
 fi
 python3 scripts/dummy/check_g8_rear.py
-if (( ${#sync_args[@]} )); then
-  cat /run/g8-dummy-onroad/wide-sync
-fi
+cat /run/g8-dummy-onroad/wide-sync

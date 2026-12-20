@@ -15,6 +15,15 @@ source "$DIR/launch_env.sh"
 ln -sfn "$DIR" /data/pythonpath
 export PYTHONPATH="$DIR"
 export G8_AGNOS=1
+
+# Production LG G8 camera layout: IMX363 ROAD + IMX351 WIDE.
+# The front/driver sensor is intentionally unused on this port. These defaults
+# are inherited by camerad, modeld, selfdrived and the UI on normal car starts;
+# the dummy-onroad harness no longer enables them itself.
+export DISABLE_DRIVER="${DISABLE_DRIVER:-1}"
+export G8_REAR_PREVIEW="${G8_REAR_PREVIEW:-1}"
+export G8_WIDE_SYNC="${G8_WIDE_SYNC:-1}"
+
 export G8_DYNAMIC_AWB_ROAD="${G8_DYNAMIC_AWB_ROAD:-1}"
 export G8_ROAD_AWB_V5="${G8_ROAD_AWB_V5:-1}"
 
