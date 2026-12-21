@@ -209,7 +209,13 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     if self.g8_rear_preview and is_wide_camera:
       intrinsic = CameraConfig(*G8_SIZE, G8_WIDE_FOCAL).intrinsics
     calibration = self.view_from_wide_calib if is_wide_camera else self.view_from_calib
-    zoom = 2.0 if is_wide_camera else 1.1
+
+    # Stock sunnypilot uses a 2x display crop for WIDE. On the G8 that crop
+    # cancels the IMX351's wider optical FOV and can make WIDE look more zoomed
+    # than MAIN. Use the same base display zoom for both G8 rear cameras; the
+    # cover calculation below then crops only enough to fill the phone panel.
+    is_g8 = os.path.isdir("/opt/lg-android/vendor")
+    zoom = 1.1 if is_g8 else (2.0 if is_wide_camera else 1.1)
 
     # Calculate transforms for vanishing point
     calib_transform = intrinsic @ calibration
@@ -223,7 +229,6 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP):
     # LG G8 portrait-panel-in-landscape UI is wider than the comma camera viewport.
     # Use cover scaling so the road image always fills the onroad content rect.
     # This mirrors the newer sunnypilot AugmentedRoadView behavior.
-    is_g8 = os.path.isdir("/opt/lg-android/vendor")
     if is_g8:
       zoom = max(zoom, w / (2 * cx), h / (2 * cy))
 
