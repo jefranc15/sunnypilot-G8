@@ -99,7 +99,7 @@ class SelfdriveD(CruiseHelper):
     self.g8_rear_preview = rear_preview_enabled()
     if driver_camera_disabled():
       self.camera_packets.remove("driverCameraState")
-    if driver_camera_disabled_on_bench() or DNGA_PREV11_PASSIVE_DIAG:
+    if driver_camera_disabled_on_bench():
       ignore.append("driverMonitoringState")
     if SIMULATION:
       ignore += ['driverCameraState', 'managerState']
@@ -131,11 +131,6 @@ class SelfdriveD(CruiseHelper):
     self.CS_prev = car.CarState.new_message()
     self.AM = AlertManager()
     self.events = Events()
-    if DNGA_PREV11_PASSIVE_DIAG:
-      # Diagnostic mode must never become engageable. The DNGA controller also
-      # hardcodes every replacement actuator field to neutral.
-      self.events.add(EventName.startupNoControl, static=True)
-
     self.initialized = False
     self.enabled = False
     self.active = False
