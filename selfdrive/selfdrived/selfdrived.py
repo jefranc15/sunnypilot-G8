@@ -9,7 +9,7 @@ from cereal import car, log, custom
 from msgq.visionipc import VisionIpcClient, VisionStreamType
 
 
-from openpilot.common.g8_camera import driver_camera_disabled_on_bench, rear_preview_enabled
+from openpilot.common.g8_camera import driver_camera_disabled, driver_camera_disabled_on_bench, rear_preview_enabled
 from openpilot.common.params import Params
 from openpilot.common.realtime import config_realtime_process, Priority, Ratekeeper, DT_CTRL
 from openpilot.common.swaglog import cloudlog
@@ -94,11 +94,11 @@ class SelfdriveD(CruiseHelper):
     self.car_state_sock = messaging.sub_sock('carState', timeout=20)
 
     ignore = self.sensor_packets + self.gps_packets + ['alertDebug', 'lateralManeuverPlan'] + ['modelDataV2SP']
-    # Keep all real-vehicle camera checks. On the disconnected bench the
-    # driver sensor is explicitly disabled and has no monitoring publisher.
+    # The G8 rear layout lacks the front stream. Still require driver monitoring outside the dummy.
     self.g8_rear_preview = rear_preview_enabled()
-    if driver_camera_disabled_on_bench():
+    if driver_camera_disabled():
       self.camera_packets.remove("driverCameraState")
+    if driver_camera_disabled_on_bench():
       ignore.append("driverMonitoringState")
     if SIMULATION:
       ignore += ['driverCameraState', 'managerState']

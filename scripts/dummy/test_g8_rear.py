@@ -11,6 +11,7 @@ class TestG8RearPreview(unittest.TestCase):
   def setUp(self):
     self.enterContext(patch.dict(os.environ, dict.fromkeys(
       ("G8_AGNOS", "NOBOARD", "G8_DUMMY_ALLOW_ONROAD", "DISABLE_DRIVER", "G8_REAR_PREVIEW", "G8_WIDE_SYNC"), "1"), clear=True))
+    os.environ["FINGERPRINT"] = "HONDA_E"
     self.marker = self.enterContext(patch("os.path.isfile", return_value=True))
 
   def test_wide_geometry(self):
@@ -34,8 +35,17 @@ class TestG8RearPreview(unittest.TestCase):
   def test_live_configuration_does_not_require_dummy(self):
     with patch.dict(os.environ, {"NOBOARD": "0", "G8_DUMMY_ALLOW_ONROAD": "0"}):
       self.assertTrue(driver_camera_disabled())
-      self.assertTrue(driver_camera_disabled_on_bench())
+      self.assertFalse(driver_camera_disabled_on_bench())
       self.assertTrue(rear_preview_enabled())
+
+  def test_monitoring_exception_requires_all_dummy_flags(self):
+    for key in ("NOBOARD", "G8_DUMMY_ALLOW_ONROAD", "FINGERPRINT"):
+      with self.subTest(key=key), patch.dict(os.environ):
+        del os.environ[key]
+        self.assertFalse(driver_camera_disabled_on_bench())
+        self.assertTrue(rear_preview_enabled())
+    with patch.dict(os.environ, {"FINGERPRINT": "TOYOTA_YARIS_CROSS_HEV"}):
+      self.assertFalse(driver_camera_disabled_on_bench())
 
   def test_driver_required_when_live_layout_disabled(self):
     for key in ("G8_AGNOS", "DISABLE_DRIVER"):

@@ -30,9 +30,8 @@ def driver_camera_disabled() -> bool:
 
 
 def driver_camera_disabled_on_bench() -> bool:
-  # Compatibility name retained for existing callers. The camera layout is
-  # now a production G8 setting rather than a NOBOARD/dummy-only exception.
-  return driver_camera_disabled()
+  return (driver_camera_disabled() and os.getenv("NOBOARD") == "1" and
+          os.getenv("G8_DUMMY_ALLOW_ONROAD") == "1" and os.getenv("FINGERPRINT") == "HONDA_E")
 
 
 def rear_preview_enabled() -> bool:
