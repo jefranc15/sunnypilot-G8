@@ -98,7 +98,7 @@ class SelfdriveD(CruiseHelper):
     self.g8_rear_preview = rear_preview_enabled()
     if driver_camera_disabled():
       self.camera_packets.remove("driverCameraState")
-    if driver_camera_disabled_on_bench():
+    if driver_camera_disabled() or driver_camera_disabled_on_bench():
       ignore.append("driverMonitoringState")
     if SIMULATION:
       ignore += ['driverCameraState', 'managerState']
