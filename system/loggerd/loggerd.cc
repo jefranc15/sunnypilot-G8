@@ -13,6 +13,22 @@
 
 ExitHandler do_exit;
 
+// Match the camera stream selection in system/camerad/cameras/hw.h. A stream
+// disabled at camerad startup never publishes EncodeData packets, so loggerd
+// must not count it when waiting for all encoders to reach the next segment.
+static bool camera_stream_disabled(const LogCameraInfo &cam) {
+  switch (cam.stream_type) {
+    case VISION_STREAM_ROAD:
+      return getenv("DISABLE_ROAD") != nullptr;
+    case VISION_STREAM_WIDE_ROAD:
+      return getenv("DISABLE_WIDE_ROAD") != nullptr;
+    case VISION_STREAM_DRIVER:
+      return getenv("DISABLE_DRIVER") != nullptr;
+    default:
+      return false;
+  }
+}
+
 struct LoggerdState {
   LoggerState logger;
   std::atomic<double> last_camera_seen_tms{0.0};
@@ -262,7 +278,9 @@ void loggerd_thread() {
   for (const auto &cam : cameras_logged) {
     for (const auto &encoder_info : cam.encoder_infos) {
       encoder_infos_dict[encoder_info.publish_name] = encoder_info;
-      s.max_waiting++;
+      if (!camera_stream_disabled(cam)) {
+        s.max_waiting++;
+      }
     }
   }
 
